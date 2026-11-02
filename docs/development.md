@@ -106,6 +106,7 @@ SMTPの465番はTLS、587番はSTARTTLSです。それ以外は開発用の平�
 | `GET /api/worker/specs/{spec_id}` | 開発が現在参照している仕様書と画像一覧 |
 | `GET /api/worker/assets/{asset_id}` | 現在参照中の仕様書の画像 |
 | `GET /api/implementations/{id}` | 実装の状態、開始時点の仕様本文、画像一覧、レビュー一覧 |
+| `GET /api/implementations/{id}/diff` | 前回と今回の反映開始時点の仕様書・画像の差分 |
 | `GET /api/implementations/{id}/assets/{asset_id}` | 開始時点の保存画像（本文の元の `/api/assets/{id}` をこのURLへ読み替え） |
 | `POST /api/implementations/{id}/reviews` | レビュー要求を作成 |
 | `GET /api/reviews/{id}` | 要求内容・回答・添付一覧を取得 |
@@ -117,6 +118,56 @@ SMTPの465番はTLS、587番はSTARTTLSです。それ以外は開発用の平�
 メンバー用の `POST /api/developments/{id}/apply` は実装開始、`POST /api/developments/{id}/workers` は `{ "name": "ワーカー名" }` による登録、`DELETE /api/developments/{id}/workers/{worker_id}` はキーの無効化です。ワーカーのキーでは開始・登録・無効化・レビュー回答・仕様書編集はできません。
 
 メンバーのレビュー回答は `POST /api/reviews/{id}/comments` に `{"body":"回答","decision":"approved","attachments":[]}` を送信します。差し戻しは `changes_requested` です。
+
+### 反映開始間の仕様書diff
+
+`GET /api/implementations/{id}/diff` は、同じ開発の直前の実装と指定実装の**開始時点に保存した仕様**を比較します。現在編集中の本文や実装完了時刻を比較対象にはしません。ユーザのセッション、またはその開発のワーカーAPIキーで取得できます。
+
+- `implementation_id` / `previous_implementation_id`、`started` / `previous_started` で比較対象を示します。
+- 初回は `initial: true`、前回のID・日時は `null` とし、全参照仕様・画像を追加として返します。旧バージョンの最終反映日時しかない場合も、本文を推測して基準にはしません。
+- `specs` は変更のある仕様のみ。`spec_id`、`change`（`added` / `modified` / `removed`）、`previous` / `current`（ID・タイトル・本文・更新日時）、`unified_diff` を返します。追加・削除時の存在しない側は `null` です。
+- diffは前後3行の文脈付き行単位unified diffです。改名だけの場合は前後のタイトルが変わり、本文diffは空です。空ファイルの追加・削除も `change` と前後情報で区別します。
+- 大規模な変更は計算メモリを制限し、変更区間を削除＋追加にまとめる場合があります。そのとき `diff_mode: "bounded_replacement"`、通常は `"line"` です。本文の省略・切り捨ては行いません。
+- `assets` は追加・変更・削除された画像のID、前後の名前・SHA-256・保存画像URLを返します。同じ画像のURLが実装ごとに変わるだけでは変更扱いにしません。
+- 後から仕様・参照・元画像を変更／削除したり次の実装を開始したりしても、過去の実装間diffは変わりません。
+
+### HTTP MCP
+
+接続先は **`https://<SpecDeskのホスト>/api/mcp`** です。既存のワーカーAPIキーを `Authorization: Bearer <APIキー>` に設定します。Cookie認証・OAuth自動登録・ワーカーの自動起動ではありません。ヘッダ設定ができるStreamable HTTP対応クライアントを使用してください。
+
+接続設定の例（項目名はクライアントによって異なります。秘密情報をリポジトリへ保存しないでください）:
+
+```json
+{
+  "url": "https://specdesk.example.com/api/mcp",
+  "headers": { "Authorization": "Bearer <ワーカーAPIキー>" }
+}
+```
+
+MCPはJSON-RPC 2.0 / Streamable HTTPのJSONレスポンス方式、ステートレスで提供します。対応プロトコル版は `2025-11-25` / `2025-06-18` です。初期化・`notifications/initialized`・`ping`・`tools/list`・`tools/call` に対応します。
+
+- 各POSTには `Content-Type: application/json` と `Accept: application/json, text/event-stream` が必要です。初期化後は合意した版を `MCP-Protocol-Version` ヘッダに指定します。
+- HTTPセッションIDは発行しません。各要求でAPIキーと開発へのアクセスを再検査し、失効は次の要求から反映されます。Originが指定された場合は `PUBLIC_URL` と一致する必要があります。
+- 単独のSSE購読・サーバからのプッシュ・セッション削除は提供せず、認証済みGET/DELETEは405を返します。通知は202・本文なしです。キャンセル通知は受領しますが、実行済みの変更の取り消しはしません。
+- toolsのみを公開します。resources/list・prompts・購読・JSON-RPCバッチ・旧HTTP+SSE方式は提供しません。画像と添付はツール結果として取得できます。
+- 取得系は `readOnlyHint`、完了操作は `destructiveHint` を付けています。レビュー要求は非冪等なので、応答を失った場合はレビュー一覧で作成済みかを確認してから再試行してください。
+
+| ツール | 引数 | 内容 |
+| --- | --- | --- |
+| `get_development` | なし | 現在の仕様と実装一覧 |
+| `get_spec` | `spec_id` | 現在の仕様本文・画像一覧 |
+| `get_implementation` | `implementation_id` | 開始時点の仕様・実装状態・レビュー一覧 |
+| `get_implementation_diff` | `implementation_id` | 前回開始から今回開始までのdiff |
+| `get_spec_image` | `asset_id` | 現在の仕様の画像 |
+| `get_implementation_image` | `implementation_id`, `asset_id` | 開始時点の保存画像 |
+| `create_review_request` | `implementation_id`, `title`, `body`, 任意の`attachments` | レビュー要求を作成 |
+| `get_review` | `review_id` | レビュー状態・本文・回答・添付一覧 |
+| `get_review_attachment` | `file_id` | 添付ファイル |
+| `complete_implementation` | `implementation_id` | 実作業の終了後に実装を完了にする |
+
+通常のツール結果は `structuredContent` と同じJSONを格納したテキストで返します。画像はMCPのimageコンテンツ、その他の添付は `specdesk://review-files/{id}` をURIとしたBase64の埋め込みリソースです。このURIは結果内の識別子で、resources/read用ではありません。バイナリのMCP返却上限は8MiBです。超える保存画像は既存のHTTP画像取得APIを使ってください。
+
+認証失敗はHTTP 401、引数やJSON-RPCの誤りはJSON-RPC error、ツール実行時の権限違反・業務上のエラーは `isError: true` とエラー内容・HTTP相当statusで返します。ワーカーに実装開始・レビュー回答・仕様編集・他開発へのアクセスは許可しません。
 
 ## 改名・削除・参照解除
 
