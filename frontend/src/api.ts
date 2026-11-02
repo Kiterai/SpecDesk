@@ -29,9 +29,16 @@ export interface Project {
   name: string
   specs: Spec[]
   developments: Development[]
-  members: User[]
+  members: ProjectMember[]
+  can_manage_members: boolean
   implementations: ImplementationSummary[]
   reviews: ReviewSummary[]
+}
+export interface ProjectMember {
+  id: string
+  name: string
+  account_id: string
+  manager: boolean
 }
 export interface ImplementationSummary {
   id: string

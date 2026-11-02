@@ -9,6 +9,7 @@ import { user } from './api'
 import accountSource from './views/Account.vue?raw'
 import dashboardSource from './views/Dashboard.vue?raw'
 import editorSource from './views/Editor.vue?raw'
+import memberSource from './views/ProjectMembers.vue?raw'
 
 async function render(component: Component, path: string, props = {}) {
   const router = createRouter({
@@ -48,8 +49,8 @@ describe('公開IDと履歴・カードのUI', () => {
     }
   })
   it('メンバー選択ではメールではなくIDを表示し、プロジェクトアイコンを削除する', () => {
-    expect(dashboardSource).toContain('{{ u.account_id }}')
-    expect(dashboardSource).not.toContain('{{ u.email }}')
+    expect(memberSource).toContain('{{ candidate.account_id }}')
+    expect(memberSource).not.toContain('{{ candidate.email }}')
     expect(dashboardSource).not.toContain('folder-icon')
     expect(dashboardSource).toContain('card-grid compact-grid project-grid')
   })

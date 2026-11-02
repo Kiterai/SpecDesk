@@ -171,6 +171,9 @@ try {
     anonymous = session(),
     member = session()
   await anonymous('/projects', 'GET', undefined, 401)
+  const authConfig = await anonymous('/auth/config')
+  if (!authConfig.allow_signup)
+    await anonymous('/signup', 'POST', { email: `signup-${suffix}@example.test` }, 403)
   await admin('/login', 'POST', { email: adminEmail, password: 'wrong' }, 400)
   const cookie = await admin('/login', 'POST', { email: adminEmail, password: adminPassword })
   const me = await admin('/me')
@@ -199,6 +202,11 @@ try {
   })
   assert.equal(crossOrigin.status, 403)
   const project = await admin('/projects', 'POST', { name: `検証 ${suffix}` })
+  const managedProject = await admin(`/projects/${project.id}/members`)
+  assert.equal(managedProject.members[0].id, me.id)
+  assert.equal(managedProject.members[0].manager, true)
+  assert.equal((await admin(`/projects/${project.id}`)).can_manage_members, true)
+  await admin(`/projects/${project.id}/members/${me.id}`, 'DELETE', undefined, 400)
   const spec = await admin(`/projects/${project.id}/specs`, 'POST')
   await admin(`/specs/${spec.id}`, 'PUT', { title: '共同編集の検証' })
   const dev = await admin(`/projects/${project.id}/developments`, 'POST', {
@@ -431,6 +439,29 @@ try {
   await mcp('ping', {}, 401)
   await admin(`/specs/${unrelated.id}`, 'DELETE')
   if (!skipMail) {
+    if (authConfig.allow_signup) {
+      const signupEmail = `signup-${suffix}@example.test`
+      await anonymous('/signup', 'POST', { email: signupEmail })
+      const signupToken = lastToken('register')
+      assert.equal((await anonymous(`/tokens/${signupToken}`)).kind, 'signup')
+      await anonymous('/tokens', 'POST', {
+        token: signupToken,
+        name: '公開登録',
+        account_id: `signup_${suffix}`,
+        password: 'Signup-password-2026',
+      })
+      await anonymous(
+        '/tokens',
+        'POST',
+        {
+          token: signupToken,
+          name: '再利用',
+          account_id: `signup_again_${suffix}`,
+          password: 'Signup-password-2026',
+        },
+        400,
+      )
+    }
     const invitedEmail = `member-${suffix}@example.test`
     await admin('/admin/invite', 'POST', { email: invitedEmail })
     const invite = lastToken('register')
@@ -453,6 +484,16 @@ try {
     const memberUser = await member('/me')
     await member(`/specs/${spec.id}`, 'GET', undefined, 403)
     await member('/admin/invite', 'POST', { email: 'blocked@example.test' }, 403)
+    await admin(`/projects/${project.id}/members`, 'POST', { users: [memberUser.id] })
+    await member(`/projects/${project.id}/members`, 'GET', undefined, 403)
+    await member(`/projects/${project.id}/members`, 'POST', { users: [me.id] }, 403)
+    await admin(`/projects/${project.id}/members/${memberUser.id}`, 'PUT', { manager: true })
+    await member(`/projects/${project.id}/members`)
+    await member(`/projects/${project.id}/members/${memberUser.id}`, 'PUT', { manager: false }, 400)
+    await admin(`/projects/${project.id}/members/${memberUser.id}`, 'PUT', { manager: false })
+    await member(`/projects/${project.id}/members`, 'GET', undefined, 403)
+    await admin(`/projects/${project.id}/members/${memberUser.id}`, 'DELETE')
+    await member(`/specs/${spec.id}`, 'GET', undefined, 403)
     await admin(`/projects/${project.id}/members`, 'POST', { users: [memberUser.id] })
     await member(`/specs/${spec.id}`)
     const anotherProject = await member('/projects', 'POST', { name: '別プロジェクト' })
@@ -512,8 +553,8 @@ try {
   )
   console.log(
     skipMail
-      ? 'SKIP: SMTP依存の招待・メール変更・リセット・招待ユーザの参加権限'
-      : 'PASS: 招待・参加権限・メール変更・リセット（ローカルSMTP）',
+      ? 'SKIP: SMTP依存の公開登録・招待・メール変更・リセット・追加ユーザの権限操作'
+      : 'PASS: 招待・メンバー権限・メール変更・リセット（公開登録は有効時に検証、ローカルSMTP）',
   )
 } finally {
   for (const socket of sockets) socket.terminate()

@@ -10,7 +10,7 @@ const router = createRouter({
   history: createWebHistory(),
   routes: [
     { path: '/login', component: Auth, meta: { public: true } },
-    ...['reset', 'register', 'verify'].map((path) => ({
+    ...['reset', 'register', 'verify', 'signup'].map((path) => ({
       path: `/${path}`,
       component: Auth,
       meta: { public: true },
@@ -18,6 +18,7 @@ const router = createRouter({
     { path: '/', component: Dashboard },
     { path: '/projects/:id', component: Dashboard },
     { path: '/projects/:id/new-development', component: Dashboard },
+    { path: '/projects/:id/members', component: () => import('./views/ProjectMembers.vue') },
     { path: '/developments/:development', component: Dashboard },
     { path: '/specs/:id', component: () => import('./views/Editor.vue') },
     { path: '/implementations/:id', component: () => import('./views/Implementation.vue') },

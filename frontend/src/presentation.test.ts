@@ -38,6 +38,7 @@ describe('認証画面の表示', () => {
     expect(html.match(/<section\b/g)).toHaveLength(1)
     expect(html).toContain('class="auth-form"')
     expect(html).not.toMatch(/auth-story|brand-note|eyebrow|<footer/)
-    expect(html).toContain('アカウントの作成には管理者からの招待が必要です。')
+    // Public registration is fail-closed until the deployment configuration loads.
+    expect(html).not.toContain('アカウントを登録')
   })
 })

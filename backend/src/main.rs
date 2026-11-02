@@ -38,6 +38,8 @@ mod collaboration;
 use collaboration::merge;
 mod accounts;
 mod mcp;
+mod membership;
+mod signup;
 mod workflow;
 
 const SESSION_SECONDS: i64 = 60 * 60 * 24 * 7;
@@ -259,6 +261,7 @@ async fn origin_guard(State(app): State<App>, req: Request, next: Next) -> Respo
     if req.uri().path() == "/api/login"
         || req.uri().path() == "/api/reset"
         || req.uri().path() == "/api/tokens"
+        || req.uri().path() == "/api/signup"
     {
         let ip = req
             .extensions()
@@ -427,18 +430,25 @@ async fn reset_request(State(a): State<App>, Json(v): Json<Value>) -> AppResult<
     Ok(Json(json!({"ok":true})))
 }
 async fn token_info(State(a): State<App>, Path(token): Path<String>) -> AppResult<Json<Value>> {
+    token_info_with_signup(&a, &token, signup::enabled())
+}
+fn token_info_with_signup(a: &App, token: &str, allowed: bool) -> AppResult<Json<Value>> {
     let db = a.db();
     let (kind, e) = db
         .query_row(
             "SELECT kind,email FROM tokens WHERE token=? AND expires>?",
-            params![digest(&token), now()],
+            params![digest(token), now()],
             |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
         )
         .optional()?
         .ok_or(bad("リンクは無効または期限切れです"))?;
+    signup::check_token(&kind, allowed)?;
     Ok(Json(json!({"kind":kind,"email":e})))
 }
 async fn consume_token(State(a): State<App>, Json(v): Json<Value>) -> AppResult<Json<Value>> {
+    consume_token_with_signup(a, v, signup::enabled()).await
+}
+async fn consume_token_with_signup(a: App, v: Value, allowed: bool) -> AppResult<Json<Value>> {
     let token = text(&v, "token")?;
     let mut db = a.db();
     let tx = db.transaction()?;
@@ -456,8 +466,9 @@ async fn consume_token(State(a): State<App>, Json(v): Json<Value>) -> AppResult<
         )
         .optional()?
         .ok_or(bad("リンクは無効または期限切れです"))?;
+    signup::check_token(&kind, allowed)?;
     match kind.as_str() {
-        "invite" => {
+        "invite" | "signup" => {
             let name = text(&v, "name")?;
             let account_id = accounts::validate(&v["account_id"])?;
             accounts::available(&tx, &account_id, None)?;
@@ -472,6 +483,10 @@ async fn consume_token(State(a): State<App>, Json(v): Json<Value>) -> AppResult<
             tx.execute(
                 "INSERT INTO users(id,name,email,password,account_id) VALUES(?,?,?,?,?)",
                 params![id(), name, e, hash, account_id],
+            )?;
+            tx.execute(
+                "DELETE FROM tokens WHERE email=? AND kind IN ('invite','signup')",
+                [&e],
             )?;
         }
         "reset" => {
@@ -659,6 +674,10 @@ async fn project_create(
     let tx = db.transaction()?;
     tx.execute("INSERT INTO projects VALUES(?,?)", params![pid, name])?;
     tx.execute("INSERT INTO members VALUES(?,?)", params![pid, u.id])?;
+    tx.execute(
+        "INSERT INTO project_managers VALUES(?,?)",
+        params![pid, u.id],
+    )?;
     tx.commit()?;
     Ok(Json(json!({"id":pid})))
 }
@@ -683,17 +702,14 @@ async fn project(
         "SELECT id,name,updated FROM developments WHERE project_id=? ORDER BY updated DESC,id",
         &[&pid],
     )?;
-    let members = list(
-        &db,
-        "SELECT u.id,u.name,u.account_id FROM users u JOIN members m ON m.user_id=u.id WHERE m.project_id=? ORDER BY u.name",
-        &[&pid],
-    )?;
+    let members = membership::members(&db, &pid)?;
     let mut result = workflow::overview(&db, &pid, None)?;
     result["id"] = json!(pid);
     result["name"] = json!(name);
     result["specs"] = json!(specs);
     result["developments"] = json!(developments);
     result["members"] = json!(members);
+    result["can_manage_members"] = json!(membership::is_manager(&db, &pid, &u.id)?);
     Ok(Json(result))
 }
 async fn users(State(a): State<App>, h: HeaderMap) -> AppResult<Json<Value>> {
@@ -721,12 +737,21 @@ async fn add_members(
     let u = current(&a, &h)?;
     let ids = v["users"]
         .as_array()
+        .filter(|ids| !ids.is_empty())
         .ok_or(bad("ユーザを選択してください"))?;
     let mut db = a.db();
-    member(&db, &pid, &u)?;
+    membership::require_manager(&db, &pid, &u)?;
     let tx = db.transaction()?;
     for uid in ids {
         let uid = uid.as_str().ok_or(bad("ユーザが不正です"))?;
+        let exists: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM users WHERE id=?)",
+            [uid],
+            |r| r.get(0),
+        )?;
+        if !exists {
+            return Err(bad("ユーザがありません"));
+        }
         tx.execute(
             "INSERT OR IGNORE INTO members VALUES(?,?)",
             params![pid, uid],
@@ -1003,6 +1028,12 @@ async fn user_manage(
                 "唯一のプロジェクトメンバーは削除できません。先に別メンバーを追加してください",
             ));
         }
+        let sole_manager: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM project_managers pm WHERE pm.user_id=? AND (SELECT count(*) FROM project_managers n WHERE n.project_id=pm.project_id)=1)", [&uid], |r|r.get(0))?;
+        if sole_manager {
+            return Err(bad(
+                "唯一の管理メンバーは削除できません。先に別の管理メンバーを指定してください",
+            ));
+        }
         tx.execute("DELETE FROM users WHERE id=?", [uid])?;
     } else {
         let admin = v["admin"].as_bool().ok_or(bad("権限指定が不正です"))?;
@@ -1153,6 +1184,7 @@ async fn main() {
     db.execute_batch(include_str!("schema.sql"))
         .expect("initialize schema");
     accounts::initialize(&mut db).expect("initialize account IDs");
+    membership::initialize(&db).expect("initialize project managers");
     if db
         .query_row("SELECT count(*) FROM users", [], |r| r.get::<_, i64>(0))
         .unwrap()
@@ -1189,6 +1221,8 @@ async fn main() {
         .route("/me", get(me).put(settings))
         .route("/me/avatar", post(avatar_upload))
         .route("/login", post(login))
+        .route("/auth/config", get(signup::config))
+        .route("/signup", post(signup::request))
         .route("/logout", post(logout))
         .route("/reset", post(reset_request))
         .route("/tokens/{token}", get(token_info))
@@ -1200,7 +1234,14 @@ async fn main() {
         .route("/admin/users/{id}", post(user_manage))
         .route("/projects", get(projects).post(project_create))
         .route("/projects/{id}", get(project))
-        .route("/projects/{id}/members", post(add_members))
+        .route(
+            "/projects/{id}/members",
+            get(membership::management).post(add_members),
+        )
+        .route(
+            "/projects/{id}/members/{user_id}",
+            axum::routing::put(membership::set_role).delete(membership::remove),
+        )
         .route("/projects/{id}/presence", get(presence))
         .route("/projects/{id}/specs", post(spec_create))
         .route("/projects/{id}/developments", post(dev_create))

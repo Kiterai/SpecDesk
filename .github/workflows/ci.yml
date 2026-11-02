@@ -31,7 +31,11 @@ jobs:
         working-directory: frontend
   integration:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        allow_signup: ["false", "true"]
     env:
+      ALLOW_SIGNUP: ${{ matrix.allow_signup }}
       INITIAL_ADMIN_EMAIL: admin@example.test
       INITIAL_ADMIN_PASSWORD: Test-only-password-2026
       PUBLIC_URL: http://localhost:18080

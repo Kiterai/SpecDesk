@@ -20,6 +20,7 @@ import Pager from '../components/Pager.vue'
 import ContextMenu from '../components/ContextMenu.vue'
 import WorkflowLists from '../components/WorkflowLists.vue'
 import ReviewCards from '../components/ReviewCards.vue'
+import ProjectMembers from '../components/ProjectMembers.vue'
 import { activeDevelopmentIds } from '../workflow'
 import { projectBreadcrumbs, usePageBreadcrumbs } from '../navigation'
 const route = useRoute(),
@@ -33,9 +34,7 @@ const projects = ref<Project[]>([]),
 const search = ref(''),
   name = ref(''),
   modal = ref(''),
-  allUsers = ref<User[]>([]),
-  selected = ref<string[]>([]),
-  selectedUsers = ref<string[]>([])
+  selected = ref<string[]>([])
 const specPage = ref(1),
   devPage = ref(1),
   pickerPage = ref(1),
@@ -145,7 +144,7 @@ async function poll() {
     await run(async () => {
       presence.value = await api(`/projects/${project.value!.id}/presence`)
       if (development.value) development.value = await api(`/developments/${development.value.id}`)
-      else project.value = await api(`/projects/${project.value!.id}`)
+      project.value = await api(`/projects/${project.value!.id}`)
     })
   } else if (route.path === '/') {
     await run(async () => {
@@ -192,20 +191,6 @@ async function createDev() {
       specs: selected.value,
     })
     await router.push(`/developments/${d.id}`)
-  })
-}
-async function openMembers() {
-  await run(async () => {
-    allUsers.value = await api('/users')
-    selectedUsers.value = []
-    modal.value = 'members'
-  })
-}
-async function saveMembers() {
-  await action(async () => {
-    await api(`/projects/${project.value!.id}/members`, 'POST', { users: selectedUsers.value })
-    modal.value = ''
-    await load()
   })
 }
 async function addSpecs() {
@@ -331,16 +316,7 @@ async function deleteTarget() {
             ><span>開発</span>
           </div>
         </div>
-        <div class="section-heading">
-          <h3>メンバー</h3>
-          <span class="count">{{ project.members.length }}</span>
-        </div>
-        <ul class="member-list">
-          <li v-for="member in project.members" :key="member.id">
-            <img :src="`/api/users/${member.id}/avatar`" alt="" /><span>{{ member.name }}</span>
-          </li>
-        </ul>
-        <button class="secondary full" @click="openMembers">＋ メンバーを追加</button></template
+        <ProjectMembers :project="project" /></template
       ><template v-else>
         <button class="full" @click="openProjectDialog">＋ プロジェクト作成</button></template
       >
@@ -613,21 +589,6 @@ async function deleteTarget() {
     ><form @submit.prevent="createProject">
       <label>プロジェクト名<input v-model="name" required maxlength="100" /></label
       ><button :disabled="busy" class="full">作成する →</button>
-    </form></Modal
-  >
-  <Modal v-if="modal === 'members'" title="メンバーを追加" @close="modal = ''"
-    ><form @submit.prevent="saveMembers">
-      <label
-        class="user-option"
-        v-for="u in allUsers.filter((u) => !project!.members.some((m) => m.id === u.id))"
-        :key="u.id"
-        ><input type="checkbox" v-model="selectedUsers" :value="u.id" /><img
-          :src="`/api/users/${u.id}/avatar`"
-          alt=""
-        /><span
-          >{{ u.name }}<small>{{ u.account_id }}</small></span
-        ></label
-      ><button class="full" :disabled="busy || !selectedUsers.length">選択したユーザを追加</button>
     </form></Modal
   >
   <Modal v-if="modal === 'specs'" title="開発に仕様書を追加" wide @close="modal = ''"
