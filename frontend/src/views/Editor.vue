@@ -67,7 +67,11 @@ const rendered = computed(() =>
   DOMPurify.sanitize(marked.parse(body.value, { async: false }) as string),
 )
 const changes = computed(() =>
-  selected.value ? diffLines(selected.value.previous_body, selected.value.body) : [],
+  selected.value?.patches
+    ? selected.value.patches.flatMap((patch) => diffLines(patch.removed, patch.inserted))
+    : selected.value
+      ? diffLines(selected.value.previous_body, selected.value.body)
+      : [],
 )
 const counts = (r: Revision) => {
   if (r.patches) {
@@ -456,16 +460,13 @@ async function openHistory() {
           >{{
             unavailable || (!connected ? '再接続を待機中' : pending ? '保存中…' : 'すべて保存済み')
           }}</span
-        ><button class="secondary" @click="openHistory">◷ 編集履歴</button>
-      </div>
-    </div>
-    <div class="editor-toolbar">
-      <span>Markdown エディタ <small>共同編集・自動保存</small></span>
-      <div>
-        <button class="ghost" @click="fileInput?.click()" :disabled="!ready">＋ 画像を追加</button
-        ><button class="secondary" @click="preview = !preview">
-          {{ preview ? 'プレビューを閉じる' : 'プレビューを表示' }}
-        </button>
+        >
+        <div class="editor-action-buttons">
+          <button class="secondary" @click="openHistory">◷ 編集履歴</button>
+          <button class="secondary" @click="preview = !preview">
+            {{ preview ? 'プレビューを閉じる' : 'プレビューを表示' }}
+          </button>
+        </div>
       </div>
     </div>
     <div class="editor-panes" :class="{ single: !preview }">
@@ -532,25 +533,11 @@ async function openHistory() {
       </nav>
       <div class="history-diff">
         <h3 v-if="selected">{{ selected.title }}</h3>
-        <template v-if="selected?.patches">
-          <section v-for="(patch, index) in selected.patches" :key="index" class="history-patch">
-            <small class="muted"
-              >{{ patch.line }}行 {{ patch.column + 1 }}文字目 · {{ date(patch.updated) }}</small
-            >
-            <pre
-              v-for="(change, part) in diffLines(patch.removed, patch.inserted)"
-              :key="part"
-              :class="{ 'diff-added': change.added, 'diff-removed': change.removed }"
-              >{{ change.value }}</pre>
-          </section>
-        </template>
-        <template v-else>
-          <pre
-            v-for="(change, index) in changes"
-            :key="index"
-            :class="{ 'diff-added': change.added, 'diff-removed': change.removed }"
-            >{{ change.value }}</pre>
-        </template>
+        <pre
+          v-for="(change, index) in changes"
+          :key="index"
+          :class="{ 'diff-added': change.added, 'diff-removed': change.removed }"
+          >{{ change.value }}</pre>
       </div>
     </div></Modal
   >

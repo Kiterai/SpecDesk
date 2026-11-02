@@ -121,7 +121,7 @@ describe('相対カーソルと表示境界', () => {
     restored.free()
     doc.free()
   })
-  it('同一行に作者や時刻の違う領域がある場合だけ区切る', () => {
+  it('同一行の作者が異なる場合だけ区切り、同じ作者の時刻の違いはまとめる', () => {
     const alice = authorshipSignature(record('1', 0, 1))
     const bob = authorshipSignature(record('2', 0, 1, 'bob'))
     const runs = [
@@ -130,7 +130,18 @@ describe('相対カーソルと表示境界', () => {
       { from: 3, to: 4, line: 2, signature: alice },
     ]
     expect(mixedAuthorshipRuns(runs)).toHaveLength(2)
-    expect(authorshipSignature(record('1', 0, 1, 'alice', 2000))).not.toBe(alice)
+    expect(authorshipSignature(record('1', 0, 1, 'alice', 2000))).toBe(alice)
+    expect(
+      mixedAuthorshipRuns([
+        { from: 0, to: 1, line: 1, signature: alice },
+        {
+          from: 1,
+          to: 2,
+          line: 1,
+          signature: authorshipSignature(record('1', 1, 2, 'alice', 2000)),
+        },
+      ]),
+    ).toEqual([])
   })
-  it('ホバーの待機時間は2秒にする', () => expect(AUTHORSHIP_HOVER_MS).toBe(2000))
+  it('ホバーの待機時間は0.8秒にする', () => expect(AUTHORSHIP_HOVER_MS).toBe(800))
 })

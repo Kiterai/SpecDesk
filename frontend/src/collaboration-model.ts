@@ -1,7 +1,6 @@
 import type { LoroText } from 'loro-crdt/browser'
 
-export const AUTHORSHIP_HOVER_MS = 2000
-export const AUTHORSHIP_PERIOD_MS = 1000
+export const AUTHORSHIP_HOVER_MS = 800
 export const CURSOR_SEND_MS = 100
 export const CURSOR_HEARTBEAT_MS = 10_000
 
@@ -97,7 +96,7 @@ export function authorshipAt(
   }
 }
 export const authorshipSignature = (record?: AuthorshipRecord) =>
-  record ? `${record.user_id}:${Math.floor(record.written_at / AUTHORSHIP_PERIOD_MS)}` : 'unknown'
+  record ? record.user_id : 'unknown'
 export function collaborationColor(key: string, pastel = false): string {
   const HUE_STEP = 137
   let hash = 0
@@ -110,6 +109,30 @@ export interface AuthorshipRun {
   to: number
   line: number
   signature: string
+}
+
+export function hoverCharacterPosition(value: string, position: number): number | undefined {
+  if (!value.length) return undefined
+  let pos = Math.max(0, Math.min(position, value.length - 1))
+  if (value[pos] === '\n') {
+    let before = pos - 1,
+      after = pos + 1
+    while (before >= 0 || after < value.length) {
+      if (before >= 0 && value[before] !== '\n') {
+        pos = before
+        break
+      }
+      if (after < value.length && value[after] !== '\n') {
+        pos = after
+        break
+      }
+      before--
+      after++
+    }
+    if (value[pos] === '\n') return undefined
+  }
+  const code = value.charCodeAt(pos)
+  return code >= 0xdc00 && code <= 0xdfff ? pos - 1 : pos
 }
 export function mixedAuthorshipRuns(runs: AuthorshipRun[]): AuthorshipRun[] {
   const lines = new Map<number, Set<string>>()

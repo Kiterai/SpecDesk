@@ -1,10 +1,11 @@
-import { StateEffect, type Extension } from '@codemirror/state'
+import { StateEffect, StateField, type Extension } from '@codemirror/state'
 import {
   Decoration,
   EditorView,
   ViewPlugin,
   WidgetType,
-  hoverTooltip,
+  showTooltip,
+  type Tooltip,
   type DecorationSet,
   type ViewUpdate,
 } from '@codemirror/view'
@@ -18,11 +19,27 @@ import {
   collaborationColor,
   decodeBytes,
   mixedAuthorshipRuns,
+  hoverCharacterPosition,
   type AuthorshipRun,
   type RemoteCursor,
 } from './collaboration-model'
 
 export const refreshCollaboration = StateEffect.define<null>()
+const setAuthorshipTooltip = StateEffect.define<Tooltip | null>()
+const authorshipTooltip = StateField.define<Tooltip | null>({
+  create: () => null,
+  update(value, transaction) {
+    if (
+      transaction.docChanged ||
+      transaction.effects.some((effect) => effect.is(refreshCollaboration))
+    )
+      value = null
+    for (const effect of transaction.effects)
+      if (effect.is(setAuthorshipTooltip)) value = effect.value
+    return value
+  },
+  provide: (field) => showTooltip.from(field),
+})
 
 class RemoteCaret extends WidgetType {
   constructor(
@@ -192,36 +209,85 @@ export function editorCollaboration(
     },
     { decorations: (value) => value.decorations },
   )
-  const tooltip = hoverTooltip(
-    (view, pos, side) => {
-      let position = side < 0 ? pos - 1 : pos
-      if (
-        position < 0 ||
-        position >= view.state.doc.length ||
-        view.state.doc.sliceString(position, position + 1) === '\n'
-      )
-        return null
-      const code = view.state.doc.sliceString(position, position + 1).charCodeAt(0)
-      if (code >= 0xdc00 && code <= 0xdfff) position--
-      const author = authorshipAt(text, authors, position)
-      return {
-        pos: position,
-        above: true,
-        create: () => {
-          const dom = document.createElement('div')
-          dom.className = 'authorship-tooltip'
-          if (author) {
-            const name = document.createElement('strong')
-            name.textContent = author.user_name
-            const time = document.createElement('span')
-            time.textContent = `${date(author.written_at)}（サーバー記録時刻）`
-            dom.append(name, time)
-          } else dom.textContent = '作成者・日時の記録なし'
-          return { dom }
-        },
+  function tooltipAt(view: EditorView, x: number, y: number): Tooltip | null {
+    const pos = view.posAtCoords({ x, y }, false)
+    if (pos === null) return null
+    const coords = view.coordsAtPos(pos)
+    const position = hoverCharacterPosition(
+      view.state.doc.toString(),
+      coords && x < coords.left ? pos - 1 : pos,
+    )
+    if (position === undefined) return null
+    const author = authorshipAt(text, authors, position)
+    return {
+      pos: position,
+      above: true,
+      create: () => {
+        const dom = document.createElement('div')
+        dom.className = 'authorship-tooltip'
+        if (author) {
+          const name = document.createElement('strong')
+          name.textContent = author.user_name
+          const time = document.createElement('span')
+          time.textContent = `${date(author.written_at)}（サーバー記録時刻）`
+          dom.append(name, time)
+        } else dom.textContent = '作成者・日時の記録なし'
+        return { dom }
+      },
+    }
+  }
+  // Use nearest text positions rather than glyph rectangles, which exclude line spacing.
+  const hover = ViewPlugin.fromClass(
+    class {
+      timer: ReturnType<typeof setTimeout> | undefined
+      constructor(readonly view: EditorView) {}
+      clear() {
+        clearTimeout(this.timer)
+        this.timer = undefined
+      }
+      hide() {
+        this.clear()
+        if (this.view.state.field(authorshipTooltip))
+          this.view.dispatch({ effects: setAuthorshipTooltip.of(null) })
+      }
+      move(event: MouseEvent) {
+        this.hide()
+        if (!(event.target instanceof Node) || !this.view.contentDOM.contains(event.target)) return
+        const { clientX, clientY } = event
+        this.timer = setTimeout(() => {
+          this.timer = undefined
+          this.view.dispatch({
+            effects: setAuthorshipTooltip.of(tooltipAt(this.view, clientX, clientY)),
+          })
+        }, AUTHORSHIP_HOVER_MS)
+      }
+      update(update: ViewUpdate) {
+        if (
+          update.docChanged ||
+          update.viewportChanged ||
+          update.transactions.some((transaction) =>
+            transaction.effects.some((effect) => effect.is(refreshCollaboration)),
+          )
+        )
+          this.clear()
+      }
+      destroy() {
+        this.clear()
       }
     },
-    { hoverTime: AUTHORSHIP_HOVER_MS, hideOnChange: true },
+    {
+      eventHandlers: {
+        mousemove(event) {
+          this.move(event)
+        },
+        mouseleave() {
+          this.hide()
+        },
+        mousedown() {
+          this.hide()
+        },
+      },
+    },
   )
-  return [plugin, tooltip]
+  return [plugin, authorshipTooltip, hover]
 }
