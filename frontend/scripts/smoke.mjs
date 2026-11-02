@@ -1,0 +1,263 @@
+// Run only against an isolated test database. Sends mail to a local SMTP capture server.
+import assert from 'node:assert/strict'
+import net from 'node:net'
+import { LoroDoc } from 'loro-crdt'
+import WebSocket from 'ws'
+import { HttpsProxyAgent } from 'https-proxy-agent'
+
+const base = process.env.SMOKE_URL || 'http://localhost:18080'
+const adminEmail = process.env.SMOKE_ADMIN_EMAIL || 'admin@example.test'
+const adminPassword = process.env.SMOKE_ADMIN_PASSWORD || 'Test-only-password-2026'
+const smtpPort = Number(process.env.SMOKE_SMTP_PORT || 1025)
+const timeout = 10_000
+const skipMail = process.env.SMOKE_SKIP_MAIL === '1'
+const suffix = Date.now()
+const messages = []
+const smtp = net.createServer((socket) => {
+  socket.setEncoding('utf8')
+  socket.write('220 localhost test SMTP\r\n')
+  let buffer = '',
+    dataMode = false,
+    content = ''
+  socket.on('data', (chunk) => {
+    buffer += chunk
+    while (buffer.includes('\r\n')) {
+      const end = buffer.indexOf('\r\n'),
+        line = buffer.slice(0, end)
+      buffer = buffer.slice(end + 2)
+      if (dataMode) {
+        if (line === '.') {
+          messages.push(content)
+          content = ''
+          dataMode = false
+          socket.write('250 accepted\r\n')
+        } else content += `${line}\r\n`
+      } else if (/^EHLO|^HELO/i.test(line)) socket.write('250-localhost\r\n250 SIZE 10000000\r\n')
+      else if (/^DATA/i.test(line)) {
+        dataMode = true
+        socket.write('354 send data\r\n')
+      } else if (/^QUIT/i.test(line)) {
+        socket.end('221 bye\r\n')
+      } else socket.write('250 ok\r\n')
+    }
+  })
+})
+const sockets = []
+function session() {
+  let cookie = ''
+  return async (path, method = 'GET', body, expected = 200) => {
+    const response = await fetch(`${base}/api${path}`, {
+      method,
+      headers: {
+        Cookie: cookie,
+        Origin: base,
+        ...(body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+      },
+      body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body),
+      signal: AbortSignal.timeout(timeout),
+    })
+    if (response.headers.has('set-cookie'))
+      cookie = response.headers.get('set-cookie').split(';')[0]
+    assert.equal(response.status, expected, `${method} ${path}: ${await response.clone().text()}`)
+    if (path === '/login' && expected === 200) return cookie
+    if (response.headers.get('content-type')?.includes('application/json')) return response.json()
+    return response
+  }
+}
+function lastToken(path) {
+  const message = messages.at(-1)
+  const content = message.slice(message.indexOf('\r\n\r\n') + 4)
+  const raw = /Content-Transfer-Encoding:\s*base64/i.test(message)
+    ? Buffer.from(content, 'base64').toString('utf8')
+    : content
+        .replace(/=\r\n/g, '')
+        .replace(/=([0-9A-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+  const token = raw.match(new RegExp(`/${path}\\?token=([a-z0-9-]+)`))?.[1]
+  assert.ok(token, `missing ${path} token in captured message`)
+  return token
+}
+async function collaborative(cookie, sid) {
+  const proxy = process.env.HTTPS_PROXY || process.env.HTTP_PROXY
+  const ws = new WebSocket(`${base.replace('http', 'ws')}/api/specs/${sid}/ws`, {
+    headers: { Cookie: cookie, Origin: base },
+    ...(proxy ? { agent: new HttpsProxyAgent(proxy) } : {}),
+  })
+  sockets.push(ws)
+  const doc = new LoroDoc()
+  const waiters = []
+  const received = []
+  let failure
+  let closed = false
+  ws.on('close', () => {
+    closed = true
+    for (const check of [...waiters]) check()
+  })
+  ws.on('error', (error) => {
+    failure = error
+    for (const check of [...waiters]) check()
+  })
+  ws.on('message', (raw) => {
+    const message = JSON.parse(raw)
+    received.push(message)
+    if (message.type === 'sync') doc.import(Buffer.from(message.data, 'base64'))
+    for (const check of [...waiters]) check()
+  })
+  function wait(predicate) {
+    if (predicate()) return Promise.resolve()
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error('WebSocket synchronization timeout')),
+        timeout,
+      )
+      const check = () => {
+        if (failure || predicate()) {
+          clearTimeout(timer)
+          waiters.splice(waiters.indexOf(check), 1)
+          if (failure) reject(failure)
+          else resolve()
+        }
+      }
+      waiters.push(check)
+    })
+  }
+  await wait(() => received.some((m) => m.type === 'sync'))
+  return {
+    doc,
+    wait,
+    received,
+    isClosed: () => closed,
+    send() {
+      ws.send(
+        JSON.stringify({ data: Buffer.from(doc.export({ mode: 'snapshot' })).toString('base64') }),
+      )
+    },
+  }
+}
+await new Promise((resolve, reject) => {
+  smtp.once('error', reject)
+  smtp.listen(smtpPort, '127.0.0.1', resolve)
+})
+try {
+  const admin = session(),
+    anonymous = session(),
+    member = session()
+  await anonymous('/projects', 'GET', undefined, 401)
+  await admin('/login', 'POST', { email: adminEmail, password: 'wrong' }, 400)
+  const cookie = await admin('/login', 'POST', { email: adminEmail, password: adminPassword })
+  const me = await admin('/me')
+  assert.equal(me.admin, true)
+  const crossOrigin = await fetch(`${base}/api/projects`, {
+    method: 'POST',
+    headers: {
+      Origin: 'https://invalid.example',
+      'Content-Type': 'application/json',
+      Cookie: cookie,
+    },
+    body: JSON.stringify({ name: 'forbidden' }),
+  })
+  assert.equal(crossOrigin.status, 403)
+  const project = await admin('/projects', 'POST', { name: `検証 ${suffix}` })
+  const spec = await admin(`/projects/${project.id}/specs`, 'POST')
+  await admin(`/specs/${spec.id}`, 'PUT', { title: '共同編集の検証' })
+  const dev = await admin(`/projects/${project.id}/developments`, 'POST', {
+    name: 'v1.0',
+    specs: [spec.id],
+  })
+  assert.equal((await admin(`/developments/${dev.id}`)).specs[0].applied, null)
+  const first = await collaborative(cookie, spec.id),
+    second = await collaborative(cookie, spec.id)
+  first.doc.getText('content').insert(0, '# 仕様書\n共同編集 🙂\n')
+  first.doc.commit()
+  first.send()
+  await second.wait(() => second.doc.getText('content').toString().includes('共同編集'))
+  await first.wait(() => first.received.filter((m) => m.type === 'sync').length >= 2)
+  assert.equal((await admin(`/specs/${spec.id}`)).body, second.doc.getText('content').toString())
+  await admin(`/developments/${dev.id}/apply`, 'POST')
+  let state = await admin(`/developments/${dev.id}`)
+  assert.ok(state.specs[0].updated <= state.specs[0].applied)
+  first.doc.getText('content').insert(0, 'A\n')
+  first.doc.commit()
+  second.doc.getText('content').insert(0, 'B\n')
+  second.doc.commit()
+  first.send()
+  second.send()
+  await first.wait(() => first.doc.getText('content').toString().includes('B\n'))
+  await second.wait(() => second.doc.getText('content').toString().includes('A\n'))
+  assert.equal(first.doc.getText('content').toString(), second.doc.getText('content').toString())
+  state = await admin(`/developments/${dev.id}`)
+  assert.ok(state.specs[0].updated > state.specs[0].applied)
+  assert.ok((await admin(`/specs/${spec.id}/history`)).length >= 3)
+  const image = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64')
+  const form = new FormData()
+  form.append('file', new Blob([image], { type: 'image/gif' }), 'test.gif')
+  const asset = await admin(`/specs/${spec.id}/assets`, 'POST', form)
+  assert.equal((await admin(`/assets/${asset.id}`)).headers.get('content-type'), 'image/png')
+  await admin(`/assets/${asset.id}`, 'DELETE')
+  if (!skipMail) {
+    const invitedEmail = `member-${suffix}@example.test`
+    await admin('/admin/invite', 'POST', { email: invitedEmail })
+    const invite = lastToken('register')
+    await anonymous('/tokens', 'POST', {
+      token: invite,
+      name: '参加者',
+      password: 'Member-password-2026',
+    })
+    await anonymous(
+      '/tokens',
+      'POST',
+      { token: invite, name: '再利用', password: 'Member-password-2026' },
+      400,
+    )
+    const memberCookie = await member('/login', 'POST', {
+      email: invitedEmail,
+      password: 'Member-password-2026',
+    })
+    const memberUser = await member('/me')
+    await member(`/specs/${spec.id}`, 'GET', undefined, 403)
+    await member('/admin/invite', 'POST', { email: 'blocked@example.test' }, 403)
+    await admin(`/projects/${project.id}/members`, 'POST', { users: [memberUser.id] })
+    await member(`/specs/${spec.id}`)
+    const anotherProject = await member('/projects', 'POST', { name: '別プロジェクト' })
+    const anotherSpec = await member(`/projects/${anotherProject.id}/specs`, 'POST')
+    await member(`/developments/${dev.id}/specs`, 'POST', { specs: [anotherSpec.id] }, 400)
+    const newEmail = `changed-${suffix}@example.test`
+    await member('/me', 'PUT', { name: '参加者（変更）', email: newEmail })
+    assert.equal((await member('/me')).email, invitedEmail)
+    const verify = lastToken('verify')
+    await anonymous('/tokens', 'POST', { token: verify })
+    assert.equal((await member('/me')).email, newEmail)
+    await anonymous('/reset', 'POST', { email: newEmail })
+    const reset = lastToken('reset')
+    await anonymous('/tokens', 'POST', { token: reset, password: 'New-member-password-2026' })
+    await member('/me', 'GET', undefined, 401)
+    await member('/login', 'POST', { email: newEmail, password: 'New-member-password-2026' })
+    await admin(`/admin/users/${me.id}`, 'POST', { admin: false }, 400)
+    await admin(`/admin/users/${memberUser.id}`, 'POST', { delete: true }, 400)
+    assert.ok(memberCookie.startsWith('session='))
+  }
+  await admin(`/admin/users/${me.id}`, 'POST', { admin: false }, 400)
+  const avatarForm = new FormData()
+  avatarForm.append('file', new Blob([image], { type: 'image/gif' }), 'avatar.gif')
+  await admin('/me/avatar', 'POST', avatarForm)
+  assert.equal((await admin(`/users/${me.id}/avatar`)).headers.get('content-type'), 'image/png')
+  const page = await fetch(`${base}/projects/${project.id}`)
+  assert.equal(page.status, 200)
+  assert.ok(page.headers.get('content-security-policy').includes('wasm-unsafe-eval'))
+  await admin('/logout', 'POST')
+  await admin('/me', 'GET', undefined, 401)
+  const freshCookie = await admin('/login', 'POST', { email: adminEmail, password: adminPassword })
+  await collaborative(freshCookie, spec.id)
+  await first.wait(first.isClosed)
+  await second.wait(second.isClosed)
+  console.log(
+    'PASS: 認証・Origin・共同編集（同時変更含む）・永続化・履歴・開発反映・画像・管理者保護・SPA配信',
+  )
+  console.log(
+    skipMail
+      ? 'SKIP: SMTP依存の招待・メール変更・リセット・招待ユーザの参加権限'
+      : 'PASS: 招待・参加権限・メール変更・リセット（ローカルSMTP）',
+  )
+} finally {
+  for (const socket of sockets) socket.terminate()
+  smtp.close()
+}

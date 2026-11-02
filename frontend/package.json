@@ -1,0 +1,37 @@
+{
+  "name": "specdesk-frontend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "vue-tsc -b && vite build",
+    "test": "vitest run",
+    "test:smoke": "node scripts/smoke.mjs",
+    "format": "prettier --write src scripts vite.config.ts package.json tsconfig.json index.html",
+    "format:check": "prettier --check src scripts vite.config.ts package.json tsconfig.json index.html"
+  },
+  "dependencies": {
+    "@codemirror/lang-markdown": "^6.5.0",
+    "@codemirror/state": "^6.5.2",
+    "@codemirror/view": "^6.38.6",
+    "codemirror": "^6.0.2",
+    "diff": "^8.0.2",
+    "dompurify": "^3.3.0",
+    "loro-crdt": "^1.10.3",
+    "marked": "^17.0.0",
+    "vue": "^3.5.24",
+    "vue-router": "^4.6.3"
+  },
+  "devDependencies": {
+    "@types/diff": "^7.0.2",
+    "@vitejs/plugin-vue": "^6.0.2",
+    "https-proxy-agent": "^9.1.0",
+    "prettier": "^3.9.10",
+    "typescript": "~5.9.3",
+    "vite": "^7.2.2",
+    "vitest": "^4.0.8",
+    "vue-tsc": "^3.1.4",
+    "ws": "^8.22.1"
+  }
+}
