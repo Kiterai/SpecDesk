@@ -55,7 +55,9 @@ async function submit(decision?: 'approved' | 'changes_requested') {
           差し戻し
         </button>
       </div>
-      <button v-else :disabled="busy">{{ busy ? '送信中…' : 'レビューを要求' }}</button>
+      <button v-else class="workflow-primary" :disabled="busy">
+        {{ busy ? '送信中…' : 'レビューを要求' }}
+      </button>
       <p v-if="busy && request" role="status">送信中…</p>
     </fieldset>
   </form>

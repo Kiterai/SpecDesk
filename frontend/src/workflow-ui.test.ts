@@ -6,6 +6,7 @@ import WorkflowLists from './components/WorkflowLists.vue'
 import ImplementationCards from './components/ImplementationCards.vue'
 import ReviewCards from './components/ReviewCards.vue'
 import ReviewForm from './components/ReviewForm.vue'
+import ImplementationDiff from './components/ImplementationDiff.vue'
 import implementationSource from './views/Implementation.vue?raw'
 import reviewSource from './views/Review.vue?raw'
 
@@ -80,7 +81,7 @@ describe('実装とレビューのカード・入力UI', () => {
       showProject: true,
       showDevelopment: true,
     })
-    expect(html).toContain('class="spec-card"')
+    expect(html).toContain('class="spec-card pending-review-card"')
     expect(html).toContain('href="/reviews/review"')
     for (const value of ['確認依頼', '発行者', 'プロジェクトA', '開発A'])
       expect(html).toContain(value)
@@ -98,7 +99,7 @@ describe('実装とレビューのカード・入力UI', () => {
       reviews: [review, { ...review, id: 'closed', status: 'closed' }],
     })
     expect(html.match(/class="spec-card completed-card"/g)).toHaveLength(1)
-    expect(html.match(/class="spec-card"/g)).toHaveLength(1)
+    expect(html.match(/class="spec-card pending-review-card"/g)).toHaveLength(1)
   })
   it('新規リクエストはタイトルとMarkdown入力を持つ', async () => {
     const html = await render(ReviewForm, { implementation: 'implementation' })
@@ -106,5 +107,59 @@ describe('実装とレビューのカード・入力UI', () => {
     expect(html).toContain('markdown-input')
     expect(html).toContain('レビューを要求</button>')
     expect(html).not.toContain('review-decision-buttons')
+  })
+  it('終了したレビューに承認・差し戻し・実装完了クローズの結果を表示する', async () => {
+    const html = await render(ReviewCards, {
+      reviews: [
+        { ...review, id: 'approved', status: 'closed', decision: 'approved' },
+        { ...review, id: 'returned', status: 'closed', decision: 'changes_requested' },
+        {
+          ...review,
+          id: 'completed',
+          status: 'closed',
+          decision: null,
+          close_reason: 'implementation_completed',
+        },
+      ],
+    })
+    for (const result of ['承認', '差し戻し', '実装完了によりクローズ'])
+      expect(html).toContain(result)
+    expect(html.match(/class="review-outcome"/g)).toHaveLength(3)
+  })
+  it('仕様書diffは追加・削除を塗り分け、改名も表示し、HTMLを実行しない', async () => {
+    const html = await render(ImplementationDiff, {
+      diff: {
+        initial: false,
+        started: 2,
+        previous_started: 1,
+        assets: [],
+        specs: [
+          {
+            spec_id: 's',
+            change: 'modified',
+            previous: { title: '旧タイトル' },
+            current: { title: '新タイトル' },
+            unified_diff:
+              '--- a/specs/s.md\n+++ b/specs/s.md\n@@ -1,1 +1,1 @@\n-old\n+<script>test</script>\n',
+            diff_mode: 'line',
+          },
+        ],
+      },
+    })
+    expect(html).toContain('旧タイトル → 新タイトル')
+    expect(html).toContain('patch-added')
+    expect(html).toContain('patch-removed')
+    expect(html).toContain('&lt;script&gt;')
+    expect(html).not.toContain('<script>')
+  })
+  it('初回・変更なしのdiffの説明を表示する', async () => {
+    expect(
+      await render(ImplementationDiff, { diff: { initial: true, specs: [], assets: [] } }),
+    ).toContain('初回の反映')
+    expect(
+      await render(ImplementationDiff, {
+        diff: { initial: false, started: 2, previous_started: 1, specs: [], assets: [] },
+      }),
+    ).toContain('変更はありません')
   })
 })

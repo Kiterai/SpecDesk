@@ -424,7 +424,13 @@ async function deleteTarget() {
               名前を変更
             </button>
           </div>
-          <span v-if="development" class="pill"><span class="status-dot"></span>進行中の開発</span>
+          <span
+            v-if="development"
+            class="pill"
+            :class="{ 'development-implementing': !!activeImplementation }"
+            ><span v-if="!activeImplementation" class="status-dot"></span
+            >{{ activeImplementation ? '実装中' : '仕様策定' }}</span
+          >
         </div>
         <section id="specifications">
           <div class="section-heading">
@@ -497,7 +503,11 @@ async function deleteTarget() {
           </p>
           <Pager v-model="specPage" :count="development?.specs.length ?? filtered.length" />
         </section>
-        <div v-if="development" class="action-bar development-apply-bar">
+        <div
+          v-if="development"
+          class="action-bar development-apply-bar"
+          :class="{ 'implementation-in-progress': !!activeImplementation }"
+        >
           <p>
             次回の反映対象 <strong>{{ development.specs.filter(stale).length }}</strong> 件
             <small v-if="activeImplementation"
@@ -507,9 +517,9 @@ async function deleteTarget() {
           <div class="development-actions">
             <RouterLink
               v-if="activeImplementation"
-              class="button secondary"
+              class="button workflow-primary"
               :to="`/implementations/${activeImplementation.id}`"
-              >進行中の実装を確認</RouterLink
+              >進行中の実装を確認する</RouterLink
             >
             <button :disabled="busy || !!activeImplementation" @click="modal = 'apply'">
               仕様書の反映を開始
@@ -635,9 +645,7 @@ async function deleteTarget() {
     </form></Modal
   >
   <Modal v-if="modal === 'apply'" title="仕様書の反映を開始" @close="!busy && (modal = '')"
-    ><p>
-      現在の仕様書を対象として、進行中の実装を作成します。これは実装の完了ではなく、反映作業の開始です。
-    </p>
+    ><p>現在の仕様書を対象として、進行中の実装を作成します。</p>
     <button class="full" :disabled="busy || !!activeImplementation" @click="apply">
       反映作業を開始
     </button></Modal

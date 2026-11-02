@@ -7,6 +7,8 @@ import {
   implementationTitle,
   workflowStatusClass,
   activeDevelopmentIds,
+  unifiedDiffLines,
+  reviewOutcome,
 } from './workflow'
 
 describe('レビュー添付ファイル', () => {
@@ -42,11 +44,40 @@ describe('実装の発行日時', () => {
 })
 
 describe('状態ラベルの配色', () => {
-  it.each(['in_progress', 'open'] as const)('%s は緑の状態にする', (status) => {
+  it.each(['in_progress', 'open'] as const)('%s は進行中の青い状態にする', (status) => {
     expect(workflowStatusClass(status)).toBe('status-active')
   })
-  it.each(['completed', 'closed'] as const)('%s は紫の状態にする', (status) => {
+  it.each(['completed', 'closed'] as const)('%s は終了したグレーの状態にする', (status) => {
     expect(workflowStatusClass(status)).toBe('status-finished')
+  })
+})
+
+describe('diffとレビュー結果の表示', () => {
+  it('ファイル見出しを本文の追加・削除と区別する', () => {
+    expect(
+      unifiedDiffLines(
+        '--- a\n+++ b\n@@ -1 +1 @@\n-old\n+新🙂\n context\n\\ No newline at end of file\n',
+      ).map((line) => line.kind),
+    ).toEqual(['header', 'header', 'hunk', 'removed', 'added', 'context', 'meta'])
+    expect(unifiedDiffLines('')).toEqual([])
+    expect(unifiedDiffLines('@@ -1 +1 @@\n--- 本文\n+++ 本文\n').map((line) => line.kind)).toEqual([
+      'hunk',
+      'removed',
+      'added',
+    ])
+  })
+  it('オープンには結果を付けず、不明なクローズ理由を推測しない', () => {
+    const base = { id: 'r', implementation_id: 'i', title: 'r', created: 1, created_by: 'u' }
+    expect(reviewOutcome({ ...base, status: 'open' })).toBe('')
+    expect(reviewOutcome({ ...base, status: 'closed' })).toBe('クローズ')
+    expect(
+      reviewOutcome({
+        ...base,
+        status: 'closed',
+        decision: 'approved',
+        close_reason: 'implementation_completed',
+      }),
+    ).toBe('承認')
   })
 })
 

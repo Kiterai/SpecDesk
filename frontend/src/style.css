@@ -455,8 +455,8 @@ a:focus-visible {
   box-shadow: 0 6px 22px #2c513b08;
 }
 .development-card.has-active-implementation {
-  background: #287344;
-  border-color: #287344;
+  background: #2563a6;
+  border-color: #2563a6;
   color: #fff;
 }
 .development-card.has-active-implementation > small,
@@ -464,7 +464,17 @@ a:focus-visible {
   color: #fff;
 }
 .development-card.has-active-implementation:hover {
-  border-color: #1b5832;
+  border-color: #174b82;
+}
+.spec-card.pending-review-card {
+  border: 2px solid #3b82c4;
+}
+.spec-card.pending-review-card:hover {
+  border-color: #174b82;
+}
+.review-outcome {
+  font-size: 12px;
+  margin: 0 0 8px;
 }
 .spec-card.completed-card {
   background: #eceeef;
@@ -682,6 +692,22 @@ a:focus-visible {
 }
 .development-apply-bar {
   flex-wrap: wrap;
+}
+.development-apply-bar.implementation-in-progress {
+  background: #e8f1fc;
+  color: #32577d;
+}
+.pill.development-implementing {
+  background: #2563a6;
+  color: white;
+}
+.workflow-primary {
+  background: #2563a6;
+  color: #fff;
+}
+.workflow-primary:hover {
+  background: #174b82;
+  color: #fff;
 }
 .development-actions {
   display: grid;
@@ -980,9 +1006,9 @@ meter {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 10px 20px;
+  padding: 8px 16px;
   color: #fff;
-  font-size: 24px;
+  font-size: 20px;
   font-weight: 800;
   line-height: 1.4;
   border-radius: 6px;
@@ -990,10 +1016,52 @@ meter {
   flex-shrink: 0;
 }
 .status-active {
-  background: #287344;
+  background: #2563a6;
 }
 .status-finished {
-  background: #70409b;
+  background: #e1e5e8;
+  color: #465158;
+}
+.implementation-unified-diff {
+  margin: 0;
+  overflow: auto;
+  font:
+    12px/1.7 Consolas,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.patch-line {
+  display: block;
+  padding: 0 12px;
+  min-height: 1.7em;
+}
+.patch-added {
+  background: #e8f4e9;
+  color: #28653a;
+}
+.patch-removed {
+  background: #fbe9e9;
+  color: #943a3a;
+}
+.patch-header {
+  font-weight: 700;
+  background: #f1f3f5;
+}
+.patch-hunk {
+  color: #245b92;
+  background: #edf4fd;
+}
+.patch-meta {
+  color: #647078;
+}
+.diff-title-change,
+.diff-note {
+  margin: 10px 12px;
+  overflow-wrap: anywhere;
+}
+.diff-assets {
+  margin-top: 20px;
 }
 .review-heading {
   min-width: 0;

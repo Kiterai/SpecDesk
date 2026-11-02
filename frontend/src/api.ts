@@ -50,6 +50,30 @@ export interface ReviewSummary {
   created_by: string
   project_id?: string
   project_name?: string
+  decision?: 'approved' | 'changes_requested' | null
+  close_reason?: 'implementation_completed' | null
+}
+
+export interface ImplementationDiffResult {
+  implementation_id: string
+  previous_implementation_id: string | null
+  started: number
+  previous_started: number | null
+  initial: boolean
+  specs: {
+    spec_id: string
+    change: 'added' | 'modified' | 'removed'
+    previous: { id: string; title: string; body: string; updated: number } | null
+    current: { id: string; title: string; body: string; updated: number } | null
+    unified_diff: string
+    diff_mode: 'line' | 'bounded_replacement'
+  }[]
+  assets: {
+    asset_id: string
+    change: 'added' | 'modified' | 'removed'
+    previous: { name: string; sha256: string; url: string } | null
+    current: { name: string; sha256: string; url: string } | null
+  }[]
 }
 export interface Worker {
   id: string

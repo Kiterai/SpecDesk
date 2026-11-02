@@ -7,6 +7,42 @@ struct Fixture {
 }
 
 #[tokio::test]
+async fn implementation_review_cards_distinguish_answers_from_completion_closure() {
+    let f = fixture();
+    let iid = begin(&f).await;
+    let mut answered = Vec::new();
+    for decision in ["approved", "changes_requested"] {
+        let rid = request(&f, &iid, &f.member).await;
+        let _ = review_answer(
+            State(f.app.clone()),
+            f.member.clone(),
+            Path(rid.clone()),
+            Json(json!({"body":"回答","decision":decision})),
+        )
+        .await
+        .unwrap();
+        answered.push((rid, decision));
+    }
+    let unanswered = request(&f, &iid, &f.member).await;
+    let _ = complete(State(f.app.clone()), f.member.clone(), Path(iid.clone()))
+        .await
+        .unwrap();
+    let detail = implementation(State(f.app.clone()), f.member.clone(), Path(iid))
+        .await
+        .unwrap()
+        .0;
+    let reviews = detail["reviews"].as_array().unwrap();
+    for (rid, decision) in answered {
+        let row = reviews.iter().find(|row| row["id"] == rid).unwrap();
+        assert_eq!(row["decision"], decision);
+        assert!(row["close_reason"].is_null());
+    }
+    let row = reviews.iter().find(|row| row["id"] == unanswered).unwrap();
+    assert!(row["decision"].is_null());
+    assert_eq!(row["close_reason"], "implementation_completed");
+}
+
+#[tokio::test]
 async fn first_implementation_diff_is_an_addition_and_has_no_invented_legacy_baseline() {
     let f = fixture();
     f.app

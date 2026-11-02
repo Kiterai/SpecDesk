@@ -161,7 +161,7 @@ pub(super) async fn implementation(
     )?);
     row["reviews"] = json!(list(
         &db,
-        "SELECT id,title,status,created,created_by FROM review_requests WHERE implementation_id=? ORDER BY created DESC,id",
+        "SELECT r.id,r.title,r.status,r.created,r.created_by,c.decision,CASE WHEN r.status='closed' AND c.id IS NULL AND EXISTS(SELECT 1 FROM implementations i WHERE i.id=r.implementation_id AND i.status='completed') THEN 'implementation_completed' END AS close_reason FROM review_requests r LEFT JOIN review_comments c ON c.request_id=r.id WHERE r.implementation_id=? ORDER BY r.created DESC,r.id",
         &[&iid]
     )?);
     Ok(Json(rows.remove(0)))

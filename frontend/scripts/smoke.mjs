@@ -389,6 +389,13 @@ try {
   const beforeComplete = (await admin(`/developments/${dev.id}`)).specs[0].applied
   await worker(`/implementations/${implementation.id}/complete`, 'POST')
   assert.equal((await admin(`/reviews/${waiting.id}`)).status, 'closed')
+  const closedReviews = (await admin(`/implementations/${implementation.id}`)).reviews
+  assert.equal(closedReviews.find((r) => r.id === request.id).decision, 'changes_requested')
+  assert.equal(closedReviews.find((r) => r.id === approved.id).decision, 'approved')
+  assert.equal(
+    closedReviews.find((r) => r.id === waiting.id).close_reason,
+    'implementation_completed',
+  )
   assert.equal((await admin(`/developments/${dev.id}`)).specs[0].applied, beforeComplete)
   const next = await admin(`/developments/${dev.id}/apply`, 'POST')
   const nextDiff = await worker(`/implementations/${next.id}/diff`)

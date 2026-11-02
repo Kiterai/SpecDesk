@@ -1,5 +1,37 @@
 import { encodeBytes } from './collaboration-model'
-import type { ImplementationSummary } from './api'
+import type { ImplementationSummary, ReviewSummary } from './api'
+
+export function reviewOutcome(review: ReviewSummary): string {
+  if (review.status !== 'closed') return ''
+  if (review.decision === 'approved') return '承認'
+  if (review.decision === 'changes_requested') return '差し戻し'
+  return review.close_reason === 'implementation_completed' ? '実装完了によりクローズ' : 'クローズ'
+}
+
+export function unifiedDiffLines(diff: string) {
+  if (!diff) return []
+  const lines = diff.split('\n')
+  if (lines.at(-1) === '') lines.pop()
+  let inHunk = false
+  return lines.map((text) => {
+    if (text.startsWith('@@')) inHunk = true
+    return {
+      text: text.replace(/\r$/, ''),
+      kind:
+        !inHunk && (text.startsWith('--- ') || text.startsWith('+++ '))
+          ? 'header'
+          : text.startsWith('@@')
+            ? 'hunk'
+            : text.startsWith('+')
+              ? 'added'
+              : text.startsWith('-')
+                ? 'removed'
+                : text.startsWith('\\')
+                  ? 'meta'
+                  : 'context',
+    }
+  })
+}
 
 export const activeDevelopmentIds = (
   implementations: Pick<ImplementationSummary, 'development_id' | 'status'>[],

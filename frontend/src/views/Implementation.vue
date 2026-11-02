@@ -10,10 +10,12 @@ import {
   PRESENCE_POLL_MS,
   type ImplementationSummary,
   type ReviewSummary,
+  type ImplementationDiffResult,
 } from '../api'
 import { usePageBreadcrumbs } from '../navigation'
 import Modal from '../components/Modal.vue'
 import ReviewCards from '../components/ReviewCards.vue'
+import ImplementationDiff from '../components/ImplementationDiff.vue'
 import { implementationTitle, workflowStatusClass } from '../workflow'
 interface Implementation extends ImplementationSummary {
   project_id: string
@@ -26,6 +28,21 @@ const route = useRoute(),
   item = ref<Implementation>(),
   confirming = ref(false),
   busy = ref(false)
+const diff = ref<ImplementationDiffResult>(),
+  diffLoading = ref(false),
+  diffError = ref('')
+async function loadDiff() {
+  if (diffLoading.value) return
+  diffLoading.value = true
+  diffError.value = ''
+  try {
+    diff.value = await api(`/implementations/${route.params.id}/diff`)
+  } catch (error) {
+    diffError.value = error instanceof Error ? error.message : 'diffを取得できません'
+  } finally {
+    diffLoading.value = false
+  }
+}
 const waiting = computed(
   () => item.value?.reviews.filter((review) => review.status === 'open') || [],
 )
@@ -67,7 +84,7 @@ function render(body: string) {
 }
 let timer: ReturnType<typeof setInterval>
 onMounted(async () => {
-  await run(load)
+  await Promise.all([run(load), loadDiff()])
   timer = setInterval(() => run(load), PRESENCE_POLL_MS)
 })
 onUnmounted(() => clearInterval(timer))
@@ -87,13 +104,22 @@ onUnmounted(() => clearInterval(timer))
         実装を完了する
       </button>
       <section class="workflow-section">
+        <h2>前回の反映開始時点からの仕様書diff</h2>
+        <p v-if="diffLoading" role="status">diffを読み込み中…</p>
+        <div v-else-if="diffError" role="alert">
+          <p>{{ diffError }}</p>
+          <button class="secondary" @click="loadDiff">再取得</button>
+        </div>
+        <ImplementationDiff v-else-if="diff" :diff="diff" />
+      </section>
+      <section class="workflow-section">
         <h2>待機中のレビュー</h2>
         <ReviewCards :reviews="waiting" />
         <p v-if="!waiting.length" class="muted">待機中のレビューはありません。</p>
       </section>
       <RouterLink
         v-if="item.status === 'in_progress'"
-        class="button review-request-link"
+        class="button workflow-primary review-request-link"
         :to="`/implementations/${item.id}/reviews/new`"
         >レビューを要求</RouterLink
       >
