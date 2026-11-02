@@ -1,0 +1,29 @@
+services:
+  app:
+    build: .
+    ports:
+      - "${APP_PORT:-8080}:8080"
+    environment:
+      DATABASE_PATH: /data/specdesk.db
+      INITIAL_ADMIN_EMAIL: ${INITIAL_ADMIN_EMAIL:?Copy .env.example to .env}
+      INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:?Set an initial password}
+      INITIAL_ADMIN_NAME: ${INITIAL_ADMIN_NAME:-管理者}
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_FROM: ${SMTP_FROM:-specdesk@example.com}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+    volumes:
+      - specdesk-data:/data
+    restart: unless-stopped
+    depends_on:
+      - mailpit
+  mailpit:
+    image: axllent/mailpit:v1.27
+    ports:
+      - "127.0.0.1:8025:8025"
+    restart: unless-stopped
+volumes:
+  specdesk-data:

@@ -1,0 +1,9 @@
+.git
+**/target
+**/node_modules
+**/dist
+.env
+data
+.cache
+.agent-config
+**/*.tsbuildinfo

@@ -1,0 +1,62 @@
+name: CI
+on:
+  push:
+  pull_request:
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: backend
+      - run: cargo fmt --manifest-path backend/Cargo.toml -- --check
+      - run: cargo test --manifest-path backend/Cargo.toml --locked
+      - run: cargo clippy --manifest-path backend/Cargo.toml --locked --all-targets -- -D warnings
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      - run: npm run build && npm test && npm run format:check
+        working-directory: frontend
+  integration:
+    runs-on: ubuntu-latest
+    env:
+      INITIAL_ADMIN_EMAIL: admin@example.test
+      INITIAL_ADMIN_PASSWORD: Test-only-password-2026
+      PUBLIC_URL: http://localhost:18080
+      BIND_ADDRESS: 127.0.0.1:18080
+      DATABASE_PATH: .cache/integration.db
+      STATIC_PATH: frontend/dist
+      SMTP_HOST: 127.0.0.1
+      SMTP_PORT: 1025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: backend
+      - run: npm ci && npm run build
+        working-directory: frontend
+      - run: cargo build --manifest-path backend/Cargo.toml --locked
+      - run: backend/target/debug/specdesk > server.log 2>&1 &
+      - run: curl --retry 10 --retry-connrefused --retry-delay 1 --fail http://localhost:18080/health
+      - run: npm run test:smoke
+        working-directory: frontend
+      - if: failure()
+        run: cat server.log
