@@ -1,0 +1,21 @@
+{
+  "name": "specdesk-worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "files": [
+    "src",
+    "specdesk-worker.example.json"
+  ],
+  "description": "SpecDesk worker event daemon",
+  "bin": {
+    "specdesk-worker": "src/cli.mjs"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test --test-timeout=15000 test/*.test.mjs",
+    "test:smoke": "node scripts/smoke.mjs"
+  }
+}

@@ -1185,6 +1185,7 @@ async fn main() {
         .expect("initialize schema");
     accounts::initialize(&mut db).expect("initialize account IDs");
     membership::initialize(&db).expect("initialize project managers");
+    workflow::initialize_workers(&mut db).expect("initialize worker permissions and events");
     if db
         .query_row("SELECT count(*) FROM users", [], |r| r.get::<_, i64>(0))
         .unwrap()
@@ -1266,9 +1267,18 @@ async fn main() {
         .route("/developments/{id}/workers", post(workflow::worker_create))
         .route(
             "/developments/{id}/workers/{wid}",
-            axum::routing::delete(workflow::worker_revoke),
+            axum::routing::delete(workflow::worker_revoke).put(workflow::worker_update),
         )
         .route("/worker/development", get(workflow::worker_development))
+        .route(
+            "/worker/events",
+            get(workflow::worker_events).layer(
+                tower_http::set_header::SetResponseHeaderLayer::if_not_present(
+                    header::CACHE_CONTROL,
+                    axum::http::HeaderValue::from_static("private, no-store"),
+                ),
+            ),
+        )
         .route("/worker/specs/{id}", get(workflow::worker_spec))
         .route("/worker/assets/{id}", get(workflow::worker_asset))
         .route("/implementations/{id}", get(workflow::implementation))

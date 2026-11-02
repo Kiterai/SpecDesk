@@ -14,6 +14,8 @@ import {
   type User,
   type Spec,
   type ReviewSummary,
+  type Worker,
+  type WorkerPermission,
 } from '../api'
 import Modal from '../components/Modal.vue'
 import Pager from '../components/Pager.vue'
@@ -21,6 +23,7 @@ import ContextMenu from '../components/ContextMenu.vue'
 import WorkflowLists from '../components/WorkflowLists.vue'
 import ReviewCards from '../components/ReviewCards.vue'
 import ProjectMembers from '../components/ProjectMembers.vue'
+import WorkerPermissions from '../components/WorkerPermissions.vue'
 import { activeDevelopmentIds } from '../workflow'
 import { projectBreadcrumbs, usePageBreadcrumbs } from '../navigation'
 const route = useRoute(),
@@ -48,6 +51,8 @@ const inProgressDevelopments = computed(() =>
 )
 const workerName = ref(''),
   workerKey = ref(''),
+  workerPermissions = ref<WorkerPermission[]>([]),
+  editingWorker = ref<Worker>(),
   revokeWorker = ref<{ id: string; name: string }>()
 type Target = { kind: 'spec' | 'development' | 'reference'; id: string; name: string }
 const target = ref<Target>(),
@@ -211,9 +216,21 @@ async function createWorker() {
   await action(async () => {
     const worker = await api(`/developments/${development.value!.id}/workers`, 'POST', {
       name: workerName.value,
+      permissions: workerPermissions.value,
     })
     workerKey.value = worker.api_key
     modal.value = 'worker-key'
+    await load()
+  })
+}
+async function saveWorkerPermissions() {
+  if (!editingWorker.value || !development.value) return
+  await action(async () => {
+    await api(`/developments/${development.value!.id}/workers/${editingWorker.value!.id}`, 'PUT', {
+      permissions: workerPermissions.value,
+    })
+    modal.value = ''
+    editingWorker.value = undefined
     await load()
   })
 }
@@ -554,7 +571,9 @@ async function deleteTarget() {
             <button
               class="secondary"
               :disabled="busy"
-              @click="((workerName = ''), (workerKey = ''), (modal = 'worker'))"
+              @click="
+                ((workerName = ''), (workerKey = ''), (workerPermissions = []), (modal = 'worker'))
+              "
             >
               ワーカーを登録
             </button>
@@ -568,6 +587,24 @@ async function deleteTarget() {
               <h3>{{ worker.name }}</h3>
               <small>{{ worker.revoked ? '無効' : '有効' }}</small>
               <small>登録 {{ date(worker.created) }}</small>
+              <small
+                >権限
+                {{
+                  worker.permissions.length ? worker.permissions.join(' / ') : '読み取り専用'
+                }}</small
+              >
+              <button
+                v-if="!worker.revoked"
+                class="secondary"
+                :disabled="busy"
+                @click="
+                  ((editingWorker = worker),
+                  (workerPermissions = [...worker.permissions]),
+                  (modal = 'worker-permissions'))
+                "
+              >
+                権限を変更
+              </button>
               <button
                 v-if="!worker.revoked"
                 class="secondary"
@@ -623,8 +660,23 @@ async function deleteTarget() {
           :maxlength="MAX_NAME_LENGTH"
           :disabled="busy"
       /></label>
-      <p>APIキーはこの開発の仕様書の参照、レビュー要求、実装の完了に使用できます。</p>
+      <p>APIキーで操作できる開発はこの開発のみです。未選択の権限による操作はできません。</p>
+      <WorkerPermissions v-model="workerPermissions" :disabled="busy" />
       <button class="full" :disabled="busy || !workerName.trim()">登録してAPIキーを発行</button>
+    </form></Modal
+  >
+  <Modal
+    v-if="modal === 'worker-permissions' && editingWorker"
+    title="APIキーの権限を変更"
+    @close="!busy && (modal = '')"
+    ><p>{{ editingWorker.name }}</p>
+    <form @submit.prevent="saveWorkerPermissions">
+      <WorkerPermissions v-model="workerPermissions" :disabled="busy" /><button
+        class="full"
+        :disabled="busy"
+      >
+        権限を保存
+      </button>
     </form></Modal
   >
   <Modal

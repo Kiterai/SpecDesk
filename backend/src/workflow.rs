@@ -1,6 +1,12 @@
 use super::*;
 
 mod diff;
+mod events;
+mod worker_access;
+pub(super) use events::events as worker_events;
+pub(super) use worker_access::{
+    initialize as initialize_workers, permissions as worker_permissions, update as worker_update,
+};
 #[cfg(test)]
 mod tests;
 pub(super) use diff::implementation_diff;
@@ -79,11 +85,16 @@ pub(super) fn overview(db: &Connection, pid: &str, did: Option<&str>) -> AppResu
     Ok(json!({"implementations":implementations,"reviews":reviews}))
 }
 pub(super) fn worker_list(db: &Connection, did: &str) -> AppResult<Vec<Value>> {
-    list(
+    let mut rows = list(
         db,
-        "SELECT id,name,created,revoked FROM workers WHERE development_id=? ORDER BY created DESC,id",
+        "SELECT id,name,created,revoked,permissions FROM workers WHERE development_id=? ORDER BY created DESC,id",
         &[&did],
-    )
+    )?;
+    for row in &mut rows {
+        row["permissions"] = serde_json::from_str(row["permissions"].as_str().unwrap_or("[]"))
+            .map_err(|_| forbidden())?;
+    }
+    Ok(rows)
 }
 
 pub(super) async fn pending_reviews(
@@ -130,6 +141,7 @@ pub(super) async fn start(
         "UPDATE developments SET updated=? WHERE id=?",
         params![started, did],
     )?;
+    tx.execute("INSERT INTO worker_events(development_id,kind,entity_id,created) VALUES(?,'implementation_started',?,?)",params![did,iid,started])?;
     tx.commit()?;
     Ok(Json(
         json!({"id":iid,"status":"in_progress","started":started}),
@@ -175,6 +187,7 @@ pub(super) async fn complete(
     let name = actor(&app, &headers, &did)?;
     let mut db = app.db();
     let tx = db.transaction()?;
+    worker_access::authorize_operation(&tx, &headers, &did, worker_access::COMPLETE_PERMISSION)?;
     let time = now();
     if tx.execute("UPDATE implementations SET status='completed',completed=max(started,?),completed_by=? WHERE id=? AND status='in_progress'",params![time,name,iid])? == 0 { return Err(conflict("この実装は完了しています")) }
     tx.execute(
@@ -196,15 +209,19 @@ pub(super) async fn worker_create(
 ) -> AppResult<Json<Value>> {
     let user = current(&app, &headers)?;
     let name = text(&value, "name")?;
+    let permissions =
+        worker_access::parse_permissions(value.get("permissions").unwrap_or(&json!([])))?;
     let db = app.db();
     dev_project(&db, &did, &user)?;
     let wid = id();
     let key = format!("sdw_{}", secret());
     db.execute(
-        "INSERT INTO workers VALUES(?,?,?,?,?,NULL)",
-        params![wid, did, name, digest(&key), now()],
+        "INSERT INTO workers(id,development_id,name,key_hash,created,revoked,permissions) VALUES(?,?,?,?,?,NULL,?)",
+        params![wid, did, name, digest(&key), now(),serde_json::to_string(&permissions).unwrap()],
     )?;
-    Ok(Json(json!({"id":wid,"name":name,"api_key":key})))
+    Ok(Json(
+        json!({"id":wid,"name":name,"api_key":key,"permissions":permissions}),
+    ))
 }
 pub(super) async fn worker_revoke(
     State(app): State<App>,
@@ -227,7 +244,8 @@ pub(super) async fn worker_development(
     State(app): State<App>,
     headers: HeaderMap,
 ) -> AppResult<Json<Value>> {
-    let (_, did, _) = worker(&app, &headers)?;
+    let (wid, did, _) = worker(&app, &headers)?;
+    let permissions = worker_access::permissions(&app, &headers)?;
     let db = app.db();
     let mut rows = list(
         &db,
@@ -235,6 +253,8 @@ pub(super) async fn worker_development(
         &[&did],
     )?;
     let row = rows.first_mut().ok_or(missing())?;
+    row["worker_id"] = json!(wid);
+    row["permissions"] = json!(permissions);
     row["specs"] = json!(list(
         &db,
         "SELECT s.id,s.title,s.body,s.updated,ds.applied FROM specs s JOIN development_specs ds ON ds.spec_id=s.id WHERE ds.development_id=? ORDER BY s.updated DESC,s.id",
@@ -379,6 +399,7 @@ pub(super) async fn review_create(
     let files = files(&value)?;
     let mut db = app.db();
     let tx = db.transaction()?;
+    worker_access::authorize_operation(&tx, &headers, &did, worker_access::REVIEW_PERMISSION)?;
     let active: bool = tx.query_row(
         "SELECT status='in_progress' FROM implementations WHERE id=?",
         [&iid],
@@ -448,6 +469,7 @@ pub(super) async fn review_answer(
         "INSERT INTO review_comments VALUES(?,?,?,?,?,?,?)",
         params![cid, rid, body, decision, now(), user.id, user.name],
     )?;
+    tx.execute("INSERT INTO worker_events(development_id,kind,entity_id,created) VALUES(?,'review_comment_created',?,?)",params![did,cid,now()])?;
     save_files(&tx, &rid, Some(&cid), files)?;
     tx.commit()?;
     Ok(Json(json!({"id":cid})))

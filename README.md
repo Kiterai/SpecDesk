@@ -26,6 +26,7 @@ docker compose up --build -d
 ```text
 backend/             Rust/Axum API・SQLite・WebSocket
 frontend/            Vue 3/TypeScript の画面
+cli/                 Node.js 24以降の常駐ワーカー連携CLI（追加依存なし）
 agent/               エージェント向け仕様・実装状況
 docs/                人間向けの開発・運用ドキュメント
 docker-compose.yml   アプリと開発用メールサーバ
@@ -40,3 +41,5 @@ docker-compose.yml   アプリと開発用メールサーバ
 ## 機能
 
 招待制／公開ユーザ登録、ログイン・パスワードリセット、管理メンバーによるプロジェクトのメンバー管理、Markdown共同編集・画像添付・編集履歴、開発への仕様書参照と反映管理、プロフィール設定、管理者によるユーザ管理を提供します。
+
+ワーカーキーは `review`・`complete` を個別設定できます。[常駐CLI](docs/worker-cli.md) は複数キーを監視し、実装開始・新しいレビュー回答時に設定したローカルコマンドを実行します。

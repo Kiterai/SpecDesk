@@ -1,0 +1,25 @@
+{
+  "poll_interval_seconds": 5,
+  "request_timeout_seconds": 30,
+  "state_file": ".specdesk-worker-state.json",
+  "workers": [
+    {
+      "name": "backend",
+      "server_url": "https://specdesk.example.com",
+      "api_key_env": "SPECDESK_BACKEND_KEY",
+      "cwd": "../my-backend",
+      "on_implementation": "my-implementation-tool",
+      "on_review_comment": "my-review-tool",
+      "command_timeout_seconds": 3600
+    },
+    {
+      "name": "frontend",
+      "server_url": "https://specdesk.example.com",
+      "api_key_env": "SPECDESK_FRONTEND_KEY",
+      "cwd": "../my-frontend",
+      "shell": ["bash", "-lc"],
+      "on_implementation": "./implement.sh",
+      "on_review_comment": "./respond.sh"
+    }
+  ]
+}

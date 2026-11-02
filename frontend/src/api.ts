@@ -90,7 +90,9 @@ export interface Worker {
   name: string
   created: number
   revoked: number | null
+  permissions: WorkerPermission[]
 }
+export type WorkerPermission = 'review' | 'complete'
 export const user = ref<User | null>(null)
 export const notice = ref('')
 export const PAGE_SIZE = 18

@@ -1072,6 +1072,24 @@ meter {
 .workflow-page .page-heading h1 {
   overflow-wrap: anywhere;
 }
+.worker-permissions {
+  border: 1px solid var(--border);
+  margin: 16px 0;
+  padding: 12px;
+}
+.worker-permissions legend {
+  font-size: 13px;
+}
+.worker-permissions label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0;
+  font-size: 12px;
+}
+.worker-permissions input {
+  width: auto;
+}
 .workflow-status {
   display: inline-flex;
   align-items: center;

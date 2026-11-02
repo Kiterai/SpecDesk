@@ -372,7 +372,19 @@ pub(super) async fn handle(State(app): State<App>, headers: HeaderMap, body: Byt
             }) {
                 return rpc_error(StatusCode::OK, id, -32602, "This tool list has no cursor");
             }
-            json!({"tools":tools()})
+            let permissions = match workflow::worker_permissions(&app, &headers) {
+                Ok(permissions) => permissions,
+                Err(error) => return access_error(error),
+            };
+            let available: Vec<_> = tools()
+                .into_iter()
+                .filter(|tool| match tool["name"].as_str() {
+                    Some("create_review_request") => permissions.iter().any(|p| p == "review"),
+                    Some("complete_implementation") => permissions.iter().any(|p| p == "complete"),
+                    _ => true,
+                })
+                .collect();
+            json!({"tools":available})
         }
         "tools/call" => {
             if !params.as_object().is_some_and(|p| {

@@ -25,7 +25,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_active_implementation ON implementations(d
 CREATE INDEX IF NOT EXISTS implementations_development ON implementations(development_id,started DESC);
 CREATE TABLE IF NOT EXISTS implementation_specs (implementation_id TEXT NOT NULL REFERENCES implementations(id) ON DELETE CASCADE, spec_id TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, updated INTEGER NOT NULL, PRIMARY KEY(implementation_id,spec_id));
 CREATE TABLE IF NOT EXISTS implementation_assets (implementation_id TEXT NOT NULL REFERENCES implementations(id) ON DELETE CASCADE, asset_id TEXT NOT NULL, name TEXT NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY(implementation_id,asset_id));
-CREATE TABLE IF NOT EXISTS workers (id TEXT PRIMARY KEY, development_id TEXT NOT NULL REFERENCES developments(id) ON DELETE CASCADE, name TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE, created INTEGER NOT NULL, revoked INTEGER);
+CREATE TABLE IF NOT EXISTS workers (id TEXT PRIMARY KEY, development_id TEXT NOT NULL REFERENCES developments(id) ON DELETE CASCADE, name TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE, created INTEGER NOT NULL, revoked INTEGER, permissions TEXT NOT NULL DEFAULT '["review","complete"]');
 CREATE INDEX IF NOT EXISTS workers_development ON workers(development_id,created DESC);
 CREATE TABLE IF NOT EXISTS review_requests (id TEXT PRIMARY KEY, implementation_id TEXT NOT NULL REFERENCES implementations(id) ON DELETE CASCADE, title TEXT NOT NULL, body TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('open','closed')), created INTEGER NOT NULL, created_by TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS requests_implementation ON review_requests(implementation_id,status,created DESC);
@@ -33,3 +33,5 @@ CREATE TABLE IF NOT EXISTS review_comments (id TEXT PRIMARY KEY, request_id TEXT
 CREATE UNIQUE INDEX IF NOT EXISTS one_review_answer ON review_comments(request_id);
 CREATE TABLE IF NOT EXISTS review_files (id TEXT PRIMARY KEY, request_id TEXT NOT NULL REFERENCES review_requests(id) ON DELETE CASCADE, comment_id TEXT REFERENCES review_comments(id) ON DELETE CASCADE, name TEXT NOT NULL, bytes BLOB NOT NULL);
 CREATE INDEX IF NOT EXISTS review_files_request ON review_files(request_id);
+CREATE TABLE IF NOT EXISTS worker_events (sequence INTEGER PRIMARY KEY AUTOINCREMENT, development_id TEXT NOT NULL REFERENCES developments(id) ON DELETE CASCADE, kind TEXT NOT NULL CHECK(kind IN ('implementation_started','review_comment_created')), entity_id TEXT NOT NULL, created INTEGER NOT NULL, UNIQUE(kind,entity_id));
+CREATE INDEX IF NOT EXISTS worker_events_development ON worker_events(development_id,sequence);

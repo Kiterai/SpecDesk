@@ -29,6 +29,20 @@ jobs:
         working-directory: frontend
       - run: npm run build && npm test && npm run format:check
         working-directory: frontend
+      - run: npx --no-install prettier --check ../cli/src ../cli/test ../cli/scripts ../cli/*.json
+        working-directory: frontend
+  cli:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm test
+        working-directory: cli
   integration:
     runs-on: ubuntu-latest
     strategy:
@@ -62,5 +76,7 @@ jobs:
       - run: curl --retry 10 --retry-connrefused --retry-delay 1 --fail http://localhost:18080/health
       - run: npm run test:smoke
         working-directory: frontend
+      - run: npm run test:smoke
+        working-directory: cli
       - if: failure()
         run: cat server.log

@@ -7,6 +7,8 @@ import ImplementationCards from './components/ImplementationCards.vue'
 import ReviewCards from './components/ReviewCards.vue'
 import ReviewForm from './components/ReviewForm.vue'
 import ImplementationDiff from './components/ImplementationDiff.vue'
+import WorkerPermissions from './components/WorkerPermissions.vue'
+import dashboardSource from './views/Dashboard.vue?raw'
 import implementationSource from './views/Implementation.vue?raw'
 import reviewSource from './views/Review.vue?raw'
 
@@ -30,6 +32,22 @@ const review = {
 }
 
 describe('実装とレビューのカード・入力UI', () => {
+  it('ワーカー権限を個別に選択でき、既定は読み取り専用にする', async () => {
+    const html = await render(WorkerPermissions, { modelValue: [] })
+    expect(html).toContain('value="review"')
+    expect(html).toContain('value="complete"')
+    expect(html).not.toContain('checked')
+    expect(html).toContain('読み取り専用')
+    const selected = await render(WorkerPermissions, { modelValue: ['complete'], disabled: true })
+    expect(selected).toMatch(/<input(?=[^>]*value="complete")(?=[^>]*\bchecked\b)[^>]*>/)
+    expect(selected).toContain('disabled')
+  })
+  it('登録済みキーの権限を再発行なしで変更する導線を持つ', () => {
+    expect(dashboardSource).toContain('権限を変更')
+    expect(dashboardSource).toContain('saveWorkerPermissions')
+    expect(dashboardSource).toContain('permissions: workerPermissions.value')
+    expect(dashboardSource).toContain('worker.permissions.join')
+  })
   it('実装画面とレビュー画面は同じ状態別の配色を使う', () => {
     expect(implementationSource).toContain(':class="workflowStatusClass(item.status)"')
     expect(reviewSource).toContain(':class="workflowStatusClass(item.status)"')

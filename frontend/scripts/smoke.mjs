@@ -263,6 +263,7 @@ try {
   assert.equal((await admin(`/assets/${asset.id}`)).headers.get('content-type'), 'image/png')
   await admin(`/assets/${asset.id}`, 'DELETE')
   const registration = await admin(`/developments/${dev.id}/workers`, 'POST', {
+    permissions: ['review', 'complete'],
     name: '検証ワーカー',
   })
   async function worker(path, method = 'GET', body, expected = 200) {

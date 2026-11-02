@@ -344,7 +344,7 @@ async fn register(f: &Fixture) -> (String, HeaderMap) {
         State(f.app.clone()),
         f.member.clone(),
         Path("d".into()),
-        Json(json!({"name":"AI worker"})),
+        Json(json!({"name":"AI worker","permissions":["review","complete"]})),
     )
     .await
     .unwrap()
@@ -357,6 +357,315 @@ async fn register(f: &Fixture) -> (String, HeaderMap) {
             .unwrap(),
     );
     (value["id"].as_str().unwrap().into(), headers)
+}
+
+#[tokio::test]
+async fn worker_permissions_default_to_read_only_and_change_without_reissuing_keys() {
+    let f = fixture();
+    let iid = begin(&f).await;
+    let created = worker_create(
+        State(f.app.clone()),
+        f.member.clone(),
+        Path("d".into()),
+        Json(json!({"name":"read only"})),
+    )
+    .await
+    .unwrap()
+    .0;
+    let wid = created["id"].as_str().unwrap().to_owned();
+    let mut h = HeaderMap::new();
+    h.insert(
+        header::AUTHORIZATION,
+        format!("Bearer {}", created["api_key"].as_str().unwrap())
+            .parse()
+            .unwrap(),
+    );
+    assert_eq!(created["permissions"], json!([]));
+    assert!(
+        implementation(State(f.app.clone()), h.clone(), Path(iid.clone()))
+            .await
+            .is_ok()
+    );
+    assert_eq!(
+        complete(State(f.app.clone()), h.clone(), Path(iid.clone()))
+            .await
+            .unwrap_err()
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        review_create(
+            State(f.app.clone()),
+            h.clone(),
+            Path(iid.clone()),
+            Json(json!({"title":"確認","body":""}))
+        )
+        .await
+        .unwrap_err()
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    for invalid in [json!(["admin"]), json!("review"), json!([true])] {
+        assert!(
+            worker_update(
+                State(f.app.clone()),
+                f.member.clone(),
+                Path(("d".into(), wid.clone())),
+                Json(json!({"permissions":invalid}))
+            )
+            .await
+            .is_err()
+        );
+    }
+    assert!(
+        worker_update(
+            State(f.app.clone()),
+            f.outsider.clone(),
+            Path(("d".into(), wid.clone())),
+            Json(json!({"permissions":["complete"]}))
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        worker_update(
+            State(f.app.clone()),
+            f.member.clone(),
+            Path(("other".into(), wid.clone())),
+            Json(json!({"permissions":["complete"]}))
+        )
+        .await
+        .is_err()
+    );
+    let _ = worker_update(
+        State(f.app.clone()),
+        f.member.clone(),
+        Path(("d".into(), wid.clone())),
+        Json(json!({"permissions":["review","review"]})),
+    )
+    .await
+    .unwrap();
+    let _ = request(&f, &iid, &h).await;
+    assert_eq!(worker_permissions(&f.app, &h).unwrap(), vec!["review"]);
+    assert!(
+        complete(State(f.app.clone()), h.clone(), Path(iid.clone()))
+            .await
+            .is_err()
+    );
+    let _ = worker_update(
+        State(f.app.clone()),
+        f.member.clone(),
+        Path(("d".into(), wid.clone())),
+        Json(json!({"permissions":["complete"]})),
+    )
+    .await
+    .unwrap();
+    assert!(
+        review_create(
+            State(f.app.clone()),
+            h.clone(),
+            Path(iid.clone()),
+            Json(json!({"title":"拒否","body":""}))
+        )
+        .await
+        .is_err()
+    );
+    let _ = complete(State(f.app.clone()), h.clone(), Path(iid))
+        .await
+        .unwrap();
+    let _ = worker_revoke(
+        State(f.app.clone()),
+        f.member.clone(),
+        Path(("d".into(), wid.clone())),
+    )
+    .await
+    .unwrap();
+    assert!(
+        worker_update(
+            State(f.app.clone()),
+            f.member.clone(),
+            Path(("d".into(), wid)),
+            Json(json!({"permissions":["review"]}))
+        )
+        .await
+        .is_err()
+    );
+    assert!(worker_permissions(&f.app, &h).is_err());
+}
+
+#[tokio::test]
+async fn worker_event_cursor_is_scoped_durable_and_does_not_replay_old_comments_on_bootstrap() {
+    use axum::extract::Query;
+    let f = fixture();
+    let iid = begin(&f).await;
+    let (_, h) = register(&f).await;
+    let old = request(&f, &iid, &h).await;
+    let _ = review_answer(
+        State(f.app.clone()),
+        f.member.clone(),
+        Path(old),
+        Json(json!({"body":"過去の回答","decision":"approved"})),
+    )
+    .await
+    .unwrap();
+    let first = worker_events(
+        State(f.app.clone()),
+        h.clone(),
+        Query(serde_json::from_value(json!({})).unwrap()),
+    )
+    .await
+    .unwrap()
+    .0;
+    assert_eq!(first["events"].as_array().unwrap().len(), 1);
+    assert_eq!(first["events"][0]["implementation_id"], iid);
+    assert_eq!(first["events"][0]["type"], "implementation_started");
+    let rid = request(&f, &iid, &h).await;
+    let cid = review_answer(
+        State(f.app.clone()),
+        f.member.clone(),
+        Path(rid.clone()),
+        Json(json!({"body":"新しい回答","decision":"changes_requested"})),
+    )
+    .await
+    .unwrap()
+    .0["id"]
+        .clone();
+    let next = worker_events(
+        State(f.app.clone()),
+        h.clone(),
+        Query(serde_json::from_value(json!({"after":first["cursor"]})).unwrap()),
+    )
+    .await
+    .unwrap()
+    .0;
+    assert_eq!(next["events"].as_array().unwrap().len(), 1);
+    assert_eq!(next["events"][0]["comment_id"], cid);
+    assert_eq!(next["events"][0]["review_id"], rid);
+    assert!(next["events"][0].get("body").is_none());
+    initialize_workers(&mut f.app.db()).unwrap();
+    initialize_workers(&mut f.app.db()).unwrap();
+    let empty = worker_events(
+        State(f.app.clone()),
+        h.clone(),
+        Query(serde_json::from_value(json!({"after":next["cursor"]})).unwrap()),
+    )
+    .await
+    .unwrap()
+    .0;
+    assert_eq!(empty["events"], json!([]));
+    assert_eq!(empty["cursor"], next["cursor"]);
+    assert!(
+        worker_events(
+            State(f.app.clone()),
+            h.clone(),
+            Query(serde_json::from_value(json!({"after":-1})).unwrap())
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        worker_events(
+            State(f.app.clone()),
+            h.clone(),
+            Query(serde_json::from_value(json!({"after":i64::MAX})).unwrap())
+        )
+        .await
+        .is_err()
+    );
+    let _ = complete(State(f.app.clone()), f.member.clone(), Path(iid))
+        .await
+        .unwrap();
+    let filtered = worker_events(
+        State(f.app.clone()),
+        h.clone(),
+        Query(serde_json::from_value(json!({"after":0})).unwrap()),
+    )
+    .await
+    .unwrap()
+    .0;
+    assert!(
+        filtered["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|e| e["type"] != "implementation_started")
+    );
+    for n in 0..101 {
+        f.app.db().execute("INSERT INTO worker_events(development_id,kind,entity_id,created) VALUES('d','implementation_started',?,1)",[format!("removed-{n}")]).unwrap();
+    }
+    let page = worker_events(
+        State(f.app.clone()),
+        h.clone(),
+        Query(serde_json::from_value(json!({"after":filtered["cursor"]})).unwrap()),
+    )
+    .await
+    .unwrap()
+    .0;
+    assert_eq!(page["has_more"], true);
+    assert_eq!(page["events"], json!([]));
+    let last = worker_events(
+        State(f.app.clone()),
+        h.clone(),
+        Query(serde_json::from_value(json!({"after":page["cursor"]})).unwrap()),
+    )
+    .await
+    .unwrap()
+    .0;
+    assert_eq!(last["has_more"], false);
+    assert!(last["cursor"].as_i64() > page["cursor"].as_i64());
+    let other = worker_create(
+        State(f.app.clone()),
+        f.member.clone(),
+        Path("other".into()),
+        Json(json!({"name":"other"})),
+    )
+    .await
+    .unwrap()
+    .0;
+    let mut other_h = HeaderMap::new();
+    other_h.insert(
+        header::AUTHORIZATION,
+        format!("Bearer {}", other["api_key"].as_str().unwrap())
+            .parse()
+            .unwrap(),
+    );
+    assert_eq!(
+        worker_events(
+            State(f.app.clone()),
+            other_h,
+            Query(serde_json::from_value(json!({"after":0})).unwrap())
+        )
+        .await
+        .unwrap()
+        .0["events"],
+        json!([])
+    );
+}
+
+#[tokio::test]
+async fn legacy_worker_permission_migration_preserves_keys_but_never_regrants_removed_permissions()
+{
+    let f = fixture();
+    let (wid, h) = register(&f).await;
+    f.app
+        .db()
+        .execute_batch("ALTER TABLE workers DROP COLUMN permissions;")
+        .unwrap();
+    initialize_workers(&mut f.app.db()).unwrap();
+    assert_eq!(
+        worker_permissions(&f.app, &h).unwrap(),
+        vec!["review", "complete"]
+    );
+    let _ = worker_update(
+        State(f.app.clone()),
+        f.member.clone(),
+        Path(("d".into(), wid)),
+        Json(json!({"permissions":[]})),
+    )
+    .await
+    .unwrap();
+    initialize_workers(&mut f.app.db()).unwrap();
+    assert!(worker_permissions(&f.app, &h).unwrap().is_empty());
 }
 async fn request(f: &Fixture, iid: &str, headers: &HeaderMap) -> String {
     review_create(State(f.app.clone()),headers.clone(),Path(iid.into()),Json(json!({"title":"確認依頼","body":"# 確認","attachments":[{"name":"資料.txt","data":STANDARD.encode("添付")}]}))).await.unwrap().0["id"].as_str().unwrap().into()

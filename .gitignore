@@ -7,3 +7,5 @@ data/
 .cache/
 *.tsbuildinfo
 .agent-config/
+.specdesk-worker-state.json*
+cli/specdesk-worker.json

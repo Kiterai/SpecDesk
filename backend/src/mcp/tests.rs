@@ -59,7 +59,7 @@ fn fixture() -> Fixture {
     db.execute("INSERT INTO members VALUES('p','member')", [])
         .unwrap();
     db.execute(
-        "INSERT INTO workers VALUES('w','d','agent',?,1,NULL)",
+        "INSERT INTO workers(id,development_id,name,key_hash,created,revoked) VALUES('w','d','agent',?,1,NULL)",
         [digest("test-worker-key")],
     )
     .unwrap();
@@ -113,6 +113,67 @@ async fn invoke(f: &Fixture, name: &str, args: Value) -> Value {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(value["id"], "tool-call");
     value
+}
+
+#[tokio::test]
+async fn worker_permissions_filter_tools_and_are_enforced_on_direct_tool_calls() {
+    let f = fixture();
+    f.app
+        .db()
+        .execute("UPDATE workers SET permissions='[]' WHERE id='w'", [])
+        .unwrap();
+    let (_, result) = send(&f, json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).await;
+    let names: Vec<_> = result["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert!(!names.contains(&"create_review_request"));
+    assert!(!names.contains(&"complete_implementation"));
+    assert_eq!(
+        invoke(
+            &f,
+            "complete_implementation",
+            json!({"implementation_id":"i"})
+        )
+        .await["result"]["structuredContent"]["status"],
+        403
+    );
+    assert_eq!(
+        invoke(
+            &f,
+            "create_review_request",
+            json!({"implementation_id":"i","title":"x","body":""})
+        )
+        .await["result"]["structuredContent"]["status"],
+        403
+    );
+    f.app
+        .db()
+        .execute(
+            "UPDATE workers SET permissions='[\"review\"]' WHERE id='w'",
+            [],
+        )
+        .unwrap();
+    assert_eq!(
+        invoke(
+            &f,
+            "create_review_request",
+            json!({"implementation_id":"i","title":"x","body":""})
+        )
+        .await["result"]["isError"],
+        false
+    );
+    assert_eq!(
+        invoke(
+            &f,
+            "complete_implementation",
+            json!({"implementation_id":"i"})
+        )
+        .await["result"]["structuredContent"]["status"],
+        403
+    );
 }
 
 #[tokio::test]
