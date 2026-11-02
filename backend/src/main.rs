@@ -1192,6 +1192,7 @@ async fn main() {
             "/implementations/{id}/assets/{aid}",
             get(workflow::implementation_asset),
         )
+        .route("/reviews", get(workflow::pending_reviews))
         .route("/reviews/{id}", get(workflow::review))
         .route(
             "/reviews/{id}/comments",

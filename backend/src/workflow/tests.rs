@@ -5,6 +5,65 @@ struct Fixture {
     member: HeaderMap,
     outsider: HeaderMap,
 }
+
+#[tokio::test]
+async fn home_reviews_include_only_open_requests_in_member_projects() {
+    let f = fixture();
+    let iid = begin(&f).await;
+    let rid = request(&f, &iid, &f.member).await;
+    f.app.db().execute_batch("INSERT INTO projects VALUES('private','別プロジェクト'); INSERT INTO members VALUES('private','outsider'); INSERT INTO developments VALUES('private-dev','private','別開発',1); INSERT INTO implementations VALUES('private-implementation','private-dev','in_progress',1,NULL,'outsider',NULL); INSERT INTO review_requests VALUES('private-review','private-implementation','非公開レビュー','','open',1,'outsider');").unwrap();
+    let visible = pending_reviews(State(f.app.clone()), f.member.clone())
+        .await
+        .unwrap()
+        .0;
+    assert_eq!(visible.as_array().unwrap().len(), 1);
+    assert_eq!(visible[0]["id"], rid);
+    assert_eq!(visible[0]["project_name"], "プロジェクト");
+    assert_eq!(visible[0]["development_name"], "d");
+    let outsider = pending_reviews(State(f.app.clone()), f.outsider.clone())
+        .await
+        .unwrap()
+        .0;
+    assert_eq!(outsider.as_array().unwrap().len(), 1);
+    assert_eq!(outsider[0]["id"], "private-review");
+    let _ = review_answer(
+        State(f.app.clone()),
+        f.member.clone(),
+        Path(rid),
+        Json(json!({"body":"承認","decision":"approved"})),
+    )
+    .await
+    .unwrap();
+    assert!(
+        pending_reviews(State(f.app.clone()), f.member.clone())
+            .await
+            .unwrap()
+            .0
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    request(&f, &iid, &f.member).await;
+    let _ = complete(State(f.app.clone()), f.member.clone(), Path(iid))
+        .await
+        .unwrap();
+    assert!(
+        pending_reviews(State(f.app.clone()), f.member.clone())
+            .await
+            .unwrap()
+            .0
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        pending_reviews(State(f.app.clone()), HeaderMap::new())
+            .await
+            .unwrap_err()
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+}
 fn fixture() -> Fixture {
     let db = Connection::open_in_memory().unwrap();
     db.execute_batch(include_str!("../schema.sql")).unwrap();

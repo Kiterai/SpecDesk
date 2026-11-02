@@ -84,6 +84,18 @@ pub(super) fn worker_list(db: &Connection, did: &str) -> AppResult<Vec<Value>> {
     )
 }
 
+pub(super) async fn pending_reviews(
+    State(app): State<App>,
+    headers: HeaderMap,
+) -> AppResult<Json<Value>> {
+    let user = current(&app, &headers)?;
+    Ok(Json(json!(list(
+        &app.db(),
+        "SELECT r.id,r.implementation_id,r.title,r.status,r.created,r.created_by,i.development_id,d.name AS development_name,p.id AS project_id,p.name AS project_name FROM review_requests r JOIN implementations i ON i.id=r.implementation_id JOIN developments d ON d.id=i.development_id JOIN projects p ON p.id=d.project_id JOIN members m ON m.project_id=p.id WHERE m.user_id=? AND r.status='open' AND i.status='in_progress' ORDER BY r.created,r.id",
+        &[&user.id]
+    )?)))
+}
+
 pub(super) async fn start(
     State(app): State<App>,
     headers: HeaderMap,
