@@ -7,6 +7,177 @@ struct Fixture {
 }
 
 #[tokio::test]
+async fn first_implementation_diff_is_an_addition_and_has_no_invented_legacy_baseline() {
+    let f = fixture();
+    f.app
+        .db()
+        .execute(
+            "UPDATE development_specs SET applied=42 WHERE development_id='d'",
+            [],
+        )
+        .unwrap();
+    let iid = begin(&f).await;
+    let row = implementation_diff(State(f.app.clone()), f.member.clone(), Path(iid))
+        .await
+        .unwrap()
+        .0;
+    assert_eq!(row["initial"], true);
+    assert!(row["previous_implementation_id"].is_null());
+    assert_eq!(row["specs"][0]["change"], "added");
+    assert!(row["specs"][0]["previous"].is_null());
+    assert!(
+        row["specs"][0]["unified_diff"]
+            .as_str()
+            .unwrap()
+            .contains("+開始時の本文")
+    );
+    assert_eq!(row["assets"][0]["change"], "added");
+}
+
+#[tokio::test]
+async fn implementation_diff_compares_frozen_starts_and_includes_reference_title_and_asset_changes()
+{
+    let f = fixture();
+    f.app.db().execute_batch("INSERT INTO specs SELECT 'removed',project_id,'外した仕様','old body',snapshot,updated FROM specs WHERE id='s'; INSERT INTO development_specs VALUES('d','removed',NULL);").unwrap();
+    let first = begin(&f).await;
+    let _ = complete(State(f.app.clone()), f.member.clone(), Path(first.clone()))
+        .await
+        .unwrap();
+    f.app.db().execute_batch("UPDATE specs SET title='改名',body='新しい本文',updated=updated+1 WHERE id='s'; DELETE FROM development_specs WHERE spec_id='removed'; INSERT INTO specs SELECT 'added',project_id,'追加した仕様','added body',snapshot,updated FROM specs WHERE id='s'; INSERT INTO development_specs VALUES('d','added',NULL); DELETE FROM assets WHERE spec_id='s'; INSERT INTO assets VALUES('new-asset','added','new.png',x'010203');").unwrap();
+    let second = begin(&f).await;
+    let before = implementation_diff(State(f.app.clone()), f.member.clone(), Path(second.clone()))
+        .await
+        .unwrap()
+        .0;
+    assert_eq!(before["previous_implementation_id"], first);
+    let changes = before["specs"].as_array().unwrap();
+    assert_eq!(changes.len(), 3);
+    assert_eq!(
+        changes
+            .iter()
+            .find(|row| row["spec_id"] == "removed")
+            .unwrap()["change"],
+        "removed"
+    );
+    assert_eq!(
+        changes
+            .iter()
+            .find(|row| row["spec_id"] == "added")
+            .unwrap()["change"],
+        "added"
+    );
+    let edited = changes.iter().find(|row| row["spec_id"] == "s").unwrap();
+    assert_eq!(edited["previous"]["title"], "s");
+    assert_eq!(edited["current"]["title"], "改名");
+    assert_eq!(edited["current"]["body"], "新しい本文");
+    assert_eq!(before["assets"].as_array().unwrap().len(), 2);
+    let _ = complete(State(f.app.clone()), f.member.clone(), Path(second.clone()))
+        .await
+        .unwrap();
+    f.app
+        .db()
+        .execute("UPDATE specs SET body='さらに新しい本文' WHERE id='s'", [])
+        .unwrap();
+    let third = begin(&f).await;
+    let after = implementation_diff(State(f.app.clone()), f.member.clone(), Path(second.clone()))
+        .await
+        .unwrap()
+        .0;
+    assert_eq!(before, after);
+    // Same-clock starts still use creation order, not random UUID ordering.
+    f.app
+        .db()
+        .execute("UPDATE implementations SET started=1", [])
+        .unwrap();
+    assert_eq!(
+        implementation_diff(State(f.app.clone()), f.member.clone(), Path(third))
+            .await
+            .unwrap()
+            .0["previous_implementation_id"],
+        second
+    );
+}
+
+#[tokio::test]
+async fn unchanged_and_title_only_snapshots_do_not_invent_body_changes() {
+    let f = fixture();
+    let first = begin(&f).await;
+    let _ = complete(State(f.app.clone()), f.member.clone(), Path(first))
+        .await
+        .unwrap();
+    let second = begin(&f).await;
+    let row = implementation_diff(State(f.app.clone()), f.member.clone(), Path(second.clone()))
+        .await
+        .unwrap()
+        .0;
+    assert!(row["specs"].as_array().unwrap().is_empty());
+    assert!(row["assets"].as_array().unwrap().is_empty());
+    let _ = complete(State(f.app.clone()), f.member.clone(), Path(second))
+        .await
+        .unwrap();
+    f.app
+        .db()
+        .execute("UPDATE specs SET title='タイトルだけ' WHERE id='s'", [])
+        .unwrap();
+    let third = begin(&f).await;
+    let row = implementation_diff(State(f.app.clone()), f.member.clone(), Path(third))
+        .await
+        .unwrap()
+        .0;
+    assert_eq!(row["specs"][0]["change"], "modified");
+    assert_eq!(row["specs"][0]["unified_diff"], "");
+}
+
+#[tokio::test]
+async fn implementation_diff_is_scoped_for_members_and_revocable_workers() {
+    let f = fixture();
+    let iid = begin(&f).await;
+    assert_eq!(
+        implementation_diff(State(f.app.clone()), f.outsider.clone(), Path(iid.clone()))
+            .await
+            .unwrap_err()
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    let (wid, headers) = register(&f).await;
+    assert_eq!(
+        implementation_diff(State(f.app.clone()), headers.clone(), Path(iid.clone()))
+            .await
+            .unwrap()
+            .0["implementation_id"],
+        iid
+    );
+    let other = start(State(f.app.clone()), f.member.clone(), Path("other".into()))
+        .await
+        .unwrap()
+        .0["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        implementation_diff(State(f.app.clone()), headers.clone(), Path(other))
+            .await
+            .unwrap_err()
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    let _ = worker_revoke(
+        State(f.app.clone()),
+        f.member.clone(),
+        Path(("d".into(), wid)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        implementation_diff(State(f.app.clone()), headers, Path(iid))
+            .await
+            .unwrap_err()
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
 async fn home_reviews_include_only_open_requests_in_member_projects() {
     let f = fixture();
     let iid = begin(&f).await;

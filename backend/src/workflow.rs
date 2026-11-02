@@ -1,7 +1,9 @@
 use super::*;
 
+mod diff;
 #[cfg(test)]
 mod tests;
+pub(super) use diff::implementation_diff;
 
 const MAX_REVIEW_FILES: usize = 10;
 const MAX_REVIEW_BYTES: usize = 5 * 1024 * 1024;
@@ -16,7 +18,7 @@ fn missing() -> AppError {
 }
 
 // A supplied bearer token must be valid; never fall back to a cookie on failure.
-fn worker(app: &App, headers: &HeaderMap) -> AppResult<(String, String, String)> {
+pub(super) fn worker(app: &App, headers: &HeaderMap) -> AppResult<(String, String, String)> {
     let key = headers
         .get(header::AUTHORIZATION)
         .and_then(|h| h.to_str().ok())

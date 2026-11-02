@@ -36,6 +36,7 @@ mod operations;
 use operations::*;
 mod collaboration;
 use collaboration::merge;
+mod mcp;
 mod workflow;
 
 const SESSION_SECONDS: i64 = 60 * 60 * 24 * 7;
@@ -1183,6 +1184,10 @@ async fn main() {
         .route("/worker/specs/{id}", get(workflow::worker_spec))
         .route("/worker/assets/{id}", get(workflow::worker_asset))
         .route("/implementations/{id}", get(workflow::implementation))
+        .route(
+            "/implementations/{id}/diff",
+            get(workflow::implementation_diff),
+        )
         .route("/implementations/{id}/complete", post(workflow::complete))
         .route(
             "/implementations/{id}/reviews",
@@ -1199,6 +1204,13 @@ async fn main() {
             post(workflow::review_answer).layer(DefaultBodyLimit::max(workflow::REVIEW_BODY_LIMIT)),
         )
         .route("/review-files/{id}", get(workflow::review_file))
+        .route(
+            "/mcp",
+            post(mcp::handle)
+                .get(mcp::unsupported)
+                .delete(mcp::unsupported)
+                .layer(DefaultBodyLimit::max(workflow::REVIEW_BODY_LIMIT)),
+        )
         .fallback(|| async {
             (
                 StatusCode::NOT_FOUND,
