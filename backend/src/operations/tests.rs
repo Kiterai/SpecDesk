@@ -85,6 +85,7 @@ fn fixture() -> Fixture {
             db: Arc::new(Mutex::new(db)),
             rooms: Default::default(),
             presence: Default::default(),
+            cursors: Default::default(),
             rates: Default::default(),
         },
         headers: headers.remove(0),

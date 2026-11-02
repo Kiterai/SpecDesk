@@ -13,3 +13,9 @@ CREATE TABLE IF NOT EXISTS assets (id TEXT PRIMARY KEY, spec_id TEXT NOT NULL RE
 CREATE INDEX IF NOT EXISTS specs_project ON specs(project_id,updated DESC);
 CREATE INDEX IF NOT EXISTS revisions_spec ON revisions(spec_id,updated DESC);
 CREATE INDEX IF NOT EXISTS development_specs_spec ON development_specs(spec_id);
+CREATE TABLE IF NOT EXISTS revision_units (revision_id TEXT PRIMARY KEY REFERENCES revisions(id) ON DELETE CASCADE, started INTEGER NOT NULL, last_at INTEGER NOT NULL, changed_chars INTEGER NOT NULL, closed INTEGER NOT NULL DEFAULT 0, line_keys TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS revision_units_open ON revision_units(closed,revision_id);
+CREATE TABLE IF NOT EXISTS revision_patches (id INTEGER PRIMARY KEY AUTOINCREMENT, revision_id TEXT NOT NULL REFERENCES revisions(id) ON DELETE CASCADE, patch TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS revision_patches_revision ON revision_patches(revision_id,id);
+CREATE TABLE IF NOT EXISTS collab_peers (spec_id TEXT NOT NULL REFERENCES specs(id) ON DELETE CASCADE, peer TEXT NOT NULL, user_id TEXT NOT NULL, PRIMARY KEY(spec_id,peer));
+CREATE TABLE IF NOT EXISTS authorship_ops (spec_id TEXT NOT NULL REFERENCES specs(id) ON DELETE CASCADE, peer TEXT NOT NULL, start_counter INTEGER NOT NULL, end_counter INTEGER NOT NULL, user_id TEXT NOT NULL, user_name TEXT NOT NULL, written_at INTEGER NOT NULL, unit_id TEXT REFERENCES revisions(id) ON DELETE SET NULL, PRIMARY KEY(spec_id,peer,start_counter));

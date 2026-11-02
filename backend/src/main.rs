@@ -34,6 +34,8 @@ use tower_http::services::{ServeDir, ServeFile};
 
 mod operations;
 use operations::*;
+mod collaboration;
+use collaboration::merge;
 
 const SESSION_SECONDS: i64 = 60 * 60 * 24 * 7;
 const INVITE_SECONDS: i64 = 60 * 60 * 48;
@@ -126,6 +128,7 @@ struct App {
     db: Arc<Mutex<Connection>>,
     rooms: Arc<Mutex<HashMap<String, broadcast::Sender<Value>>>>,
     presence: Arc<Mutex<HashMap<String, HashMap<String, User>>>>,
+    cursors: Arc<Mutex<HashMap<String, HashMap<String, Value>>>>,
     rates: Arc<Mutex<HashMap<String, (i64, u32)>>>,
 }
 impl App {
@@ -743,6 +746,7 @@ async fn spec_title(
         Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
     })?;
     if title != old {
+        collaboration::close_units(&tx, &sid)?;
         let t = now();
         tx.execute("UPDATE specs SET title=? WHERE id=?", params![title, sid])?;
         tx.execute(
@@ -762,11 +766,7 @@ async fn history(
     let u = current(&a, &h)?;
     let db = a.db();
     spec_project(&db, &sid, &u)?;
-    Ok(Json(json!(list(
-        &db,
-        "SELECT id,user_name,title,body,previous_body,updated FROM revisions WHERE spec_id=? ORDER BY updated DESC,rowid DESC",
-        &[&sid]
-    )?)))
+    Ok(Json(collaboration::history(&db, &sid)?))
 }
 async fn upload(
     State(a): State<App>,
@@ -1006,63 +1006,24 @@ async fn ws(
         .max_message_size(MAX_TEXT * 4)
         .on_upgrade(move |socket| socket_loop(a, h, sid, u, socket)))
 }
-fn merge(a: &App, sid: &str, u: &User, data: &str) -> AppResult<Value> {
-    let bytes = STANDARD
-        .decode(data)
-        .map_err(|_| bad("共同編集データが不正です"))?;
-    if bytes.len() > MAX_TEXT * 2 {
-        return Err(bad("編集データが大きすぎます"));
-    }
-    let mut db = a.db();
-    spec_project(&db, sid, u)?;
-    let tx = db.transaction()?;
-    let (snapshot, previous, title, updated): (Vec<u8>, String, String, i64) = tx.query_row(
-        "SELECT snapshot,body,title,updated FROM specs WHERE id=?",
-        [sid],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-    )?;
-    let doc = LoroDoc::new();
-    doc.import(&snapshot)
-        .map_err(|_| bad("共同編集データを読み込めません"))?;
-    doc.import(&bytes)
-        .map_err(|_| bad("共同編集データが不正です"))?;
-    let body = doc.get_text("content").to_string();
-    if body.len() > MAX_TEXT {
-        return Err(bad("仕様書は2MBまでです"));
-    }
-    let snapshot = doc
-        .export(ExportMode::Snapshot)
-        .map_err(|_| bad("共同編集データを保存できません"))?;
-    let t = next_spec_timestamp(&tx, sid, updated)?;
-    tx.execute("UPDATE specs SET snapshot=?,body=?,updated=CASE WHEN body!=? THEN ? ELSE updated END WHERE id=?",params![snapshot,body,body,t,sid])?;
-    if body != previous {
-        tx.execute(
-            "INSERT INTO revisions VALUES(?,?,?,?,?,?,?,?)",
-            params![id(), sid, u.id, u.name, title, body, previous, t],
-        )?;
-    }
-    tx.commit()?;
-    Ok(json!({"type":"sync","data":data}))
-}
 async fn socket_loop(a: App, h: HeaderMap, sid: String, u: User, socket: WebSocket) {
     let room = a.room(&sid);
     let mut rx = room.subscribe();
     let cid = id();
     let (mut out, mut input) = socket.split();
-    let initial = {
-        let db = a.db();
-        db.query_row("SELECT snapshot FROM specs WHERE id=?", [&sid], |r| {
-            r.get::<_, Vec<u8>>(0)
-        })
-        .ok()
-    };
-    if let Some(data) = initial {
+    if out
+        .send(Message::Text(
+            json!({"type":"hello","client_id":cid}).to_string().into(),
+        ))
+        .await
+        .is_err()
+    {
+        return;
+    }
+    let initial = collaboration::initial_state(&a, &sid);
+    if let Ok(data) = initial {
         if out
-            .send(Message::Text(
-                json!({"type":"sync","data":STANDARD.encode(data)})
-                    .to_string()
-                    .into(),
-            ))
+            .send(Message::Text(data.to_string().into()))
             .await
             .is_err()
         {
@@ -1078,6 +1039,7 @@ async fn socket_loop(a: App, h: HeaderMap, sid: String, u: User, socket: WebSock
         .or_default()
         .insert(cid.clone(), u.clone());
     let _ = room.send(a.presence(&sid));
+    let _ = room.send(collaboration::cursors_message(&a, &sid));
     let mut interval = tokio::time::interval(std::time::Duration::from_secs(WS_HEARTBEAT_SECONDS));
     loop {
         tokio::select! {
@@ -1087,7 +1049,11 @@ async fn socket_loop(a: App, h: HeaderMap, sid: String, u: User, socket: WebSock
                         let result = (|| {
                             let user = current(&a, &h)?;
                             let value: Value = serde_json::from_str(&text).map_err(|_| bad("メッセージが不正です"))?;
-                            merge(&a, &sid, &user, value["data"].as_str().ok_or(bad("データが必要です"))?)
+                            if value["type"] == "cursor" {
+                                collaboration::update_cursor(&a,&sid,&cid,&user,&value)
+                            } else {
+                                merge(&a, &sid, &user, value["data"].as_str().ok_or(bad("データが必要です"))?)
+                            }
                         })();
                         match result {
                             Ok(value) => { let _ = room.send(value); }
@@ -1113,6 +1079,7 @@ async fn socket_loop(a: App, h: HeaderMap, sid: String, u: User, socket: WebSock
             _ = interval.tick() => {
                 if current(&a, &h).is_err() || spec_project(&a.db(), &sid, &u).is_err() { break; }
                 if out.send(Message::Ping(Vec::new().into())).await.is_err() { break; }
+                let _ = room.send(collaboration::cursors_message(&a,&sid));
             }
         }
     }
@@ -1126,6 +1093,16 @@ async fn socket_loop(a: App, h: HeaderMap, sid: String, u: User, socket: WebSock
         }
     }
     let _ = room.send(a.presence(&sid));
+    {
+        let mut cursors = a.cursors.lock().unwrap();
+        if let Some(room) = cursors.get_mut(&sid) {
+            room.remove(&cid);
+            if room.is_empty() {
+                cursors.remove(&sid);
+            }
+        }
+    }
+    let _ = room.send(collaboration::cursors_message(&a, &sid));
 }
 #[tokio::main]
 async fn main() {
@@ -1164,6 +1141,7 @@ async fn main() {
         db: Arc::new(Mutex::new(db)),
         rooms: Default::default(),
         presence: Default::default(),
+        cursors: Default::default(),
         rates: Default::default(),
     };
     let api = Router::new()
@@ -1283,6 +1261,7 @@ mod tests {
                 db: Arc::new(Mutex::new(db)),
                 rooms: Default::default(),
                 presence: Default::default(),
+                cursors: Default::default(),
                 rates: Default::default(),
             },
             u,
