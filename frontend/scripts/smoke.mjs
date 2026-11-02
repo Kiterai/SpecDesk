@@ -86,6 +86,9 @@ async function collaborative(cookie, sid) {
   const doc = new LoroDoc()
   const waiters = []
   const received = []
+  const authorship = new Map()
+  let clientId = '',
+    cursors = []
   let failure
   let closed = false
   ws.on('close', () => {
@@ -99,7 +102,14 @@ async function collaborative(cookie, sid) {
   ws.on('message', (raw) => {
     const message = JSON.parse(raw)
     received.push(message)
-    if (message.type === 'sync') doc.import(Buffer.from(message.data, 'base64'))
+    if (message.type === 'hello') clientId = message.client_id
+    if (message.type === 'cursors') cursors = message.cursors
+    if (message.type === 'sync') {
+      doc.import(Buffer.from(message.data, 'base64'))
+      if (message.authorship_full) authorship.clear()
+      for (const record of message.authorship || [])
+        authorship.set(`${record.peer}:${record.start}`, record)
+    }
     for (const check of [...waiters]) check()
   })
   function wait(predicate) {
@@ -126,6 +136,25 @@ async function collaborative(cookie, sid) {
     wait,
     received,
     isClosed: () => closed,
+    clientId: () => clientId,
+    cursors: () => cursors,
+    authorship,
+    moveCursor(position) {
+      const cursor = doc.getText('content').getCursor(position, 0)
+      const encoded = Buffer.from(cursor.encode()).toString('base64')
+      cursor.free()
+      ws.send(
+        JSON.stringify({
+          type: 'cursor',
+          anchor: encoded,
+          head: encoded,
+          user_name: 'forged-name',
+        }),
+      )
+    },
+    hideCursor() {
+      ws.send(JSON.stringify({ type: 'cursor', anchor: null, head: null }))
+    },
     send() {
       ws.send(
         JSON.stringify({ data: Buffer.from(doc.export({ mode: 'snapshot' })).toString('base64') }),
@@ -186,7 +215,20 @@ try {
   assert.equal(first.doc.getText('content').toString(), second.doc.getText('content').toString())
   state = await admin(`/developments/${dev.id}`)
   assert.ok(state.specs[0].updated > state.specs[0].applied)
-  assert.ok((await admin(`/specs/${spec.id}/history`)).length >= 3)
+  const groupedHistory = await admin(`/specs/${spec.id}/history`)
+  assert.ok(groupedHistory.some((revision) => revision.patches?.length))
+  const beforeCursor = await admin(`/specs/${spec.id}`)
+  first.moveCursor(0)
+  await second.wait(() => second.cursors().some((cursor) => cursor.client_id === first.clientId()))
+  const remote = second.cursors().find((cursor) => cursor.client_id === first.clientId())
+  assert.equal(remote.user_name, me.name)
+  assert.equal(remote.user_id, me.id)
+  assert.equal((await admin(`/specs/${spec.id}`)).updated, beforeCursor.updated)
+  assert.equal((await admin(`/specs/${spec.id}/history`)).length, groupedHistory.length)
+  assert.ok(second.authorship.size > 0)
+  assert.ok([...second.authorship.values()].every((record) => record.user_id === me.id))
+  first.hideCursor()
+  await second.wait(() => !second.cursors().some((cursor) => cursor.client_id === first.clientId()))
   const image = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64')
   const form = new FormData()
   form.append('file', new Blob([image], { type: 'image/gif' }), 'test.gif')
@@ -270,7 +312,7 @@ try {
   await first.wait(first.isClosed)
   await second.wait(second.isClosed)
   console.log(
-    'PASS: 認証・Origin・共同編集（同時変更含む）・永続化・履歴・開発反映・画像・改名と日時維持・参照元表示・参照解除・削除・管理者保護・SPA配信',
+    'PASS: 認証・Origin・共同編集（同時変更含む）・永続化・履歴集約・文字作者情報・カーソル共有・開発反映・画像・改名と日時維持・参照元表示・参照解除・削除・管理者保護・SPA配信',
   )
   console.log(
     skipMail

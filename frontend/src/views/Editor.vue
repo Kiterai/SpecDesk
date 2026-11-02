@@ -2,16 +2,26 @@
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
 import { useRoute, onBeforeRouteLeave } from 'vue-router'
 import { EditorView } from '@codemirror/view'
-import { EditorState, Transaction } from '@codemirror/state'
+import { EditorSelection, EditorState, Transaction } from '@codemirror/state'
 import { basicSetup } from 'codemirror'
 import { markdown } from '@codemirror/lang-markdown'
-import { LoroDoc } from 'loro-crdt/browser'
+import { Cursor, LoroDoc } from 'loro-crdt/browser'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { diffLines } from 'diff'
 import { api, ApiError, run, date, notice, RECONNECT_MS, MAX_NAME_LENGTH, type User } from '../api'
 import Modal from '../components/Modal.vue'
 import { projectBreadcrumbs, usePageBreadcrumbs } from '../navigation'
+import {
+  AuthorshipIndex,
+  CURSOR_HEARTBEAT_MS,
+  CURSOR_SEND_MS,
+  decodeBytes,
+  encodeBytes,
+  type HistoryPatch,
+  type RemoteCursor,
+} from '../collaboration-model'
+import { editorCollaboration, refreshCollaboration } from '../editor-collaboration'
 interface Asset {
   id: string
   name: string
@@ -23,6 +33,9 @@ interface Revision {
   body: string
   previous_body: string
   updated: number
+  started?: number
+  changed_chars?: number
+  patches?: HistoryPatch[]
 }
 const route = useRoute(),
   sid = String(route.params.id)
@@ -57,6 +70,18 @@ const changes = computed(() =>
   selected.value ? diffLines(selected.value.previous_body, selected.value.body) : [],
 )
 const counts = (r: Revision) => {
+  if (r.patches) {
+    const added = new Set<string>(),
+      removed = new Set<string>()
+    for (const patch of r.patches) {
+      const parts = diffLines(patch.removed, patch.inserted)
+      const additions = parts.filter((p) => p.added).reduce((n, p) => n + (p.count || 0), 0)
+      const deletions = parts.filter((p) => p.removed).reduce((n, p) => n + (p.count || 0), 0)
+      for (let row = 0; row < additions; row++) added.add(`${patch.line_key}:${row}`)
+      for (let row = 0; row < deletions; row++) removed.add(`${patch.line_key}:${row}`)
+    }
+    return { added: added.size, removed: removed.size }
+  }
   const diff = diffLines(r.previous_body, r.body)
   return {
     added: diff.filter((d) => d.added).reduce((n, d) => n + (d.count || 0), 0),
@@ -66,27 +91,73 @@ const counts = (r: Revision) => {
 const doc = new LoroDoc(),
   text = doc.getText('content'),
   outstanding = new Set<string>()
+const authorship = new AuthorshipIndex()
+let remoteCursors: RemoteCursor[] = [],
+  clientId = '',
+  lastCursor = ''
+let cursorTimer: ReturnType<typeof setTimeout> | undefined,
+  cursorHeartbeat: ReturnType<typeof setInterval> | undefined
 let view: EditorView | undefined,
   socket: WebSocket | undefined,
   retry: ReturnType<typeof setTimeout>,
   disposed = false,
   applying = false,
   unsubscribe: (() => void) | undefined
-const encode = (bytes: Uint8Array) => {
-  let s = ''
-  for (const byte of bytes) s += String.fromCharCode(byte)
-  return btoa(s)
+function refreshDecorations() {
+  queueMicrotask(() => {
+    if (!disposed && view) view.dispatch({ effects: refreshCollaboration.of(null) })
+  })
 }
-const decode = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0))
+function hideCursor() {
+  if (cursorTimer) clearTimeout(cursorTimer)
+  cursorTimer = undefined
+  if (lastCursor && connected.value && socket?.readyState === WebSocket.OPEN)
+    socket.send(JSON.stringify({ type: 'cursor', anchor: null, head: null }))
+  lastCursor = ''
+}
+function sendCursor(force = false) {
+  if (!view?.hasFocus || document.visibilityState === 'hidden') {
+    hideCursor()
+    return
+  }
+  if (!connected.value || !ready.value || socket?.readyState !== WebSocket.OPEN) return
+  const selection = view.state.selection.main
+  const anchor = text.getCursor(selection.anchor, 0),
+    head = text.getCursor(selection.head, 0)
+  try {
+    if (!anchor || !head) return
+    const payload = JSON.stringify({
+      type: 'cursor',
+      anchor: encodeBytes(anchor.encode()),
+      head: encodeBytes(head.encode()),
+    })
+    if (force || payload !== lastCursor) socket.send(payload)
+    lastCursor = payload
+  } finally {
+    anchor?.free()
+    head?.free()
+  }
+}
+function queueCursor() {
+  if (disposed || cursorTimer) return
+  cursorTimer = setTimeout(() => {
+    cursorTimer = undefined
+    if (!disposed) sendCursor()
+  }, CURSOR_SEND_MS)
+}
+function visibilityChanged() {
+  if (document.visibilityState === 'hidden') hideCursor()
+  else queueCursor()
+}
 function send(data: Uint8Array) {
-  const encoded = encode(data)
+  const encoded = encodeBytes(data)
   if (socket?.readyState === WebSocket.OPEN && connected.value) {
     outstanding.add(encoded)
     pending.value = outstanding.size
     socket.send(JSON.stringify({ data: encoded }))
   } else pending.value = Math.max(1, pending.value)
 }
-function renderRemote() {
+function renderRemote(selection?: EditorSelection) {
   const value = text.toString()
   body.value = value
   if (view && view.state.doc.toString() !== value) {
@@ -102,6 +173,7 @@ function renderRemote() {
     }
     view.dispatch({
       changes: { from: start, to: endOld, insert: value.slice(start, endNew) },
+      ...(selection ? { selection } : {}),
       annotations: Transaction.addToHistory.of(false),
     })
     applying = false
@@ -117,9 +189,50 @@ function connect() {
   ws.onmessage = (event) => {
     try {
       const message = JSON.parse(event.data)
-      if (message.type === 'sync') {
-        doc.import(decode(message.data))
-        renderRemote()
+      if (message.type === 'hello') clientId = message.client_id
+      else if (message.type === 'cursors') {
+        remoteCursors = message.cursors
+        refreshDecorations()
+      } else if (message.type === 'sync') {
+        authorship.merge(message.authorship || [], !!message.authorship_full)
+        const saved =
+          ready.value && view
+            ? view.state.selection.ranges.map((range) => ({
+                anchor: text.getCursor(range.anchor, 0),
+                head: text.getCursor(range.head, 0),
+              }))
+            : []
+        const mainIndex = view?.state.selection.mainIndex || 0
+        try {
+          doc.import(decodeBytes(message.data))
+          const ranges = saved.map((range) => {
+            const resolve = (cursor?: Cursor) => {
+              if (!cursor) return undefined
+              const position = doc.getCursorPos(cursor)
+              position?.update?.free()
+              return position?.offset
+            }
+            const anchor = resolve(range.anchor),
+              head = resolve(range.head)
+            return anchor === undefined || head === undefined
+              ? undefined
+              : EditorSelection.range(anchor, head)
+          })
+          renderRemote(
+            ranges.length && ranges.every((range) => !!range)
+              ? EditorSelection.create(
+                  ranges as ReturnType<typeof EditorSelection.range>[],
+                  mainIndex,
+                )
+              : undefined,
+          )
+        } finally {
+          for (const range of saved) {
+            range.anchor?.free()
+            range.head?.free()
+          }
+        }
+        refreshDecorations()
         outstanding.delete(message.data)
         pending.value = outstanding.size
         if (!initialized) {
@@ -129,6 +242,7 @@ function connect() {
           view?.dispatch({ effects: editable.reconfigure(EditorView.editable.of(true)) })
           outstanding.clear()
           send(doc.export({ mode: 'snapshot' }))
+          queueCursor()
         }
       } else if (message.type === 'presence') editors.value = message.users
       else if (message.type === 'title') title.value = message.title
@@ -144,6 +258,9 @@ function connect() {
   ws.onclose = async () => {
     connected.value = false
     editors.value = []
+    remoteCursors = []
+    lastCursor = ''
+    refreshDecorations()
     if (disposed || unavailable.value) return
     try {
       await api(`/specs/${sid}`)
@@ -173,6 +290,12 @@ onMounted(async () => {
         extensions: [
           basicSetup,
           markdown(),
+          editorCollaboration(
+            doc,
+            authorship,
+            () => remoteCursors,
+            () => clientId,
+          ),
           editable.of(EditorView.editable.of(false)),
           EditorView.lineWrapping,
           EditorView.contentAttributes.of({
@@ -183,11 +306,26 @@ onMounted(async () => {
           EditorView.updateListener.of((update) => {
             if (update.docChanged && !applying) {
               body.value = update.state.doc.toString()
-              text.update(body.value)
+              const edits: { from: number; to: number; inserted: string }[] = []
+              update.changes.iterChanges((from, to, _newFrom, _newTo, inserted) => {
+                edits.push({ from, to, inserted: inserted.toString() })
+              })
+              for (const edit of edits.reverse())
+                text.splice(edit.from, edit.to - edit.from, edit.inserted)
               doc.commit()
+              refreshDecorations()
             }
+            if (update.selectionSet || update.docChanged) queueCursor()
           }),
           EditorView.domEventHandlers({
+            focus: () => {
+              queueCursor()
+              return false
+            },
+            blur: () => {
+              hideCursor()
+              return false
+            },
             paste: (event) => {
               const file = [...(event.clipboardData?.files || [])].find((f) =>
                 f.type.startsWith('image/'),
@@ -211,10 +349,17 @@ onMounted(async () => {
         ],
       }),
     })
-    unsubscribe = doc.subscribeLocalUpdates((bytes) => send(bytes))
+    unsubscribe = doc.subscribeLocalUpdates((bytes) => {
+      send(bytes)
+      refreshDecorations()
+    })
     connect()
+    cursorHeartbeat = setInterval(() => sendCursor(true), CURSOR_HEARTBEAT_MS)
   })
   window.addEventListener('beforeunload', beforeUnload)
+  window.addEventListener('blur', hideCursor)
+  window.addEventListener('focus', queueCursor)
+  document.addEventListener('visibilitychange', visibilityChanged)
 })
 function beforeUnload(e: BeforeUnloadEvent) {
   if (pending.value) e.preventDefault()
@@ -225,13 +370,18 @@ onBeforeRouteLeave(
     window.confirm('未保存の変更があります。移動すると失われる可能性があります。移動しますか？'),
 )
 onBeforeUnmount(() => {
+  hideCursor()
   disposed = true
   clearTimeout(retry)
+  clearInterval(cursorHeartbeat)
   socket?.close()
   unsubscribe?.()
   view?.destroy()
   doc.free()
   window.removeEventListener('beforeunload', beforeUnload)
+  window.removeEventListener('blur', hideCursor)
+  window.removeEventListener('focus', queueCursor)
+  document.removeEventListener('visibilitychange', visibilityChanged)
 })
 async function saveTitle() {
   titleEditing.value = false
@@ -382,11 +532,25 @@ async function openHistory() {
       </nav>
       <div class="history-diff">
         <h3 v-if="selected">{{ selected.title }}</h3>
-        <pre
-          v-for="(change, index) in changes"
-          :key="index"
-          :class="{ 'diff-added': change.added, 'diff-removed': change.removed }"
-          >{{ change.value }}</pre>
+        <template v-if="selected?.patches">
+          <section v-for="(patch, index) in selected.patches" :key="index" class="history-patch">
+            <small class="muted"
+              >{{ patch.line }}行 {{ patch.column + 1 }}文字目 · {{ date(patch.updated) }}</small
+            >
+            <pre
+              v-for="(change, part) in diffLines(patch.removed, patch.inserted)"
+              :key="part"
+              :class="{ 'diff-added': change.added, 'diff-removed': change.removed }"
+              >{{ change.value }}</pre>
+          </section>
+        </template>
+        <template v-else>
+          <pre
+            v-for="(change, index) in changes"
+            :key="index"
+            :class="{ 'diff-added': change.added, 'diff-removed': change.removed }"
+            >{{ change.value }}</pre>
+        </template>
       </div>
     </div></Modal
   >
