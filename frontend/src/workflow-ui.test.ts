@@ -48,6 +48,30 @@ describe('実装とレビューのカード・入力UI', () => {
     expect(html).toContain('2026/10/24 12:34')
     expect(html).not.toContain('仕様書の反映作業')
   })
+  it('進行中と完了の実装を同じカードで表示し、完了日時も保持する', async () => {
+    const started = new Date(2026, 9, 24, 12, 34).getTime()
+    const html = await render(WorkflowLists, {
+      implementations: [
+        { id: 'active', status: 'in_progress', started, started_by: '開始者' },
+        {
+          id: 'completed',
+          status: 'completed',
+          started,
+          started_by: '開始者',
+          completed: started + 60_000,
+        },
+      ],
+      reviews: [],
+      showCompleted: true,
+    })
+    expect(html.match(/class="spec-card implementation-card"/g)).toHaveLength(2)
+    expect(html.match(/class="implementation-card-date"/g)).toHaveLength(2)
+    expect(html).toContain('href="/implementations/active"')
+    expect(html).toContain('href="/implementations/completed"')
+    expect(html).toContain('完了した実装')
+    expect(html).toContain('完了 ')
+    expect(html).not.toContain('workflow-list')
+  })
   it('レビューはリンク付きカードにし、ホームではプロジェクトと開発を表示できる', async () => {
     const html = await render(ReviewCards, {
       reviews: [review],

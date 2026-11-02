@@ -922,6 +922,14 @@ meter {
   font-size: 20px;
   font-weight: 800;
 }
+.compact-grid .implementation-card {
+  min-height: 0;
+  padding-block: 10px;
+}
+.implementation-card h3 {
+  margin-bottom: 4px;
+  line-height: 1.3;
+}
 .workflow-page .page-heading {
   flex-wrap: wrap;
   gap: 20px;
@@ -970,9 +978,14 @@ meter {
   margin-top: 20px;
 }
 .review-decision-buttons {
-  display: flex;
-  flex-wrap: nowrap;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
+  width: 100%;
+}
+.review-decision-buttons > button {
+  width: 100%;
+  min-width: 0;
 }
 .changes-requested-button {
   background: #70409b;
