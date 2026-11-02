@@ -147,7 +147,6 @@ async function apply() {
     <aside class="sidebar">
       <RouterLink to="/" class="sidebar-home">⌂ <span>ホーム</span></RouterLink
       ><template v-if="project"
-        ><span class="eyebrow">PROJECT</span
         ><RouterLink :to="`/projects/${project.id}`" class="project-name">{{
           project.name
         }}</RouterLink>
@@ -171,53 +170,39 @@ async function apply() {
           </li>
         </ul>
         <button class="secondary full" @click="openMembers">＋ メンバーを追加</button></template
-      ><template v-else
-        ><span class="eyebrow">YOUR WORKSPACE</span>
-        <h2>チームの仕様を<br />ここから。</h2>
-        <p class="muted">プロジェクトごとに仕様書と開発をまとめて管理できます。</p>
+      ><template v-else>
         <button class="full" @click="openProjectDialog">＋ プロジェクト作成</button></template
       >
-      <div class="sidebar-tip">
-        <span>↗</span>
-        <p>仕様の変更を見逃さず、<br />次の開発につなげましょう。</p>
-      </div>
     </aside>
     <main class="main-content">
       <p v-if="loading" class="empty">読み込み中…</p>
-      <template v-else-if="!project"
-        ><span class="eyebrow">OVERVIEW</span>
+      <template v-else-if="!project">
         <div class="page-heading">
           <div>
             <h1>プロジェクト</h1>
-            <p class="muted">チームのアイデアと仕様が集まる場所。</p>
           </div>
           <span class="pill">{{ projects.length }} プロジェクト</span>
         </div>
         <div class="card-grid">
           <RouterLink
-            v-for="(p, index) in projects"
+            v-for="p in projects"
             :key="p.id"
             :to="`/projects/${p.id}`"
             class="project-card"
-            ><span class="folder-icon">▱</span
-            ><span class="eyebrow">PROJECT {{ String(index + 1).padStart(2, '0') }}</span>
+            ><span class="folder-icon">▱</span>
             <h2>{{ p.name }}</h2>
             <span class="card-link">プロジェクトを開く <b>↗</b></span></RouterLink
           ><button class="new-card" @click="openProjectDialog">
             <span>＋</span>新しいプロジェクト
           </button>
         </div>
-        <div v-if="!projects.length" class="empty">
-          <h3>最初のプロジェクトを作りましょう</h3>
-          <p>仕様書と開発をまとめて、チームで共有できます。</p>
-        </div></template
+        <p v-if="!projects.length" class="empty">プロジェクトはありません。</p></template
       >
       <template v-else-if="isNew"
         ><RouterLink class="breadcrumb" :to="`/projects/${project.id}`"
           >{{ project.name }} / 開発</RouterLink
         >
-        <h1>新しい開発をはじめる</h1>
-        <p class="muted">開発の名前を決めて、参照する仕様書を選びましょう。</p>
+        <h1>新規開発</h1>
         <form @submit.prevent="createDev">
           <label class="dev-name"
             >開発名<input v-model="name" required maxlength="100" placeholder="例：v1.0 リリース"
@@ -239,7 +224,7 @@ async function apply() {
               ><small>{{ date(s.updated) }}</small></label
             >
           </div>
-          <p v-if="!filtered.length" class="empty">先にプロジェクトで仕様書を作成してください。</p>
+          <p v-if="!filtered.length" class="empty">選択できる仕様書はありません。</p>
           <Pager v-model="specPage" :count="filtered.length" />
           <div class="action-bar">
             <span>{{ selected.length }} 件の仕様書を選択中</span
@@ -250,22 +235,12 @@ async function apply() {
       <template v-else
         ><RouterLink v-if="development" class="breadcrumb" :to="`/projects/${project.id}`"
           >{{ project.name }} / 開発</RouterLink
-        ><span v-else class="eyebrow">PROJECT WORKSPACE</span>
+        >
         <div class="page-heading">
           <div>
             <h1>{{ development?.name || project.name }}</h1>
-            <p class="muted">
-              {{
-                development
-                  ? '仕様の変更を確認し、開発への反映状況を管理します。'
-                  : '仕様を育てて、チームの開発につなげましょう。'
-              }}
-            </p>
           </div>
-          <span class="pill"
-            ><span class="status-dot"></span
-            >{{ development ? '進行中の開発' : 'チームワークスペース' }}</span
-          >
+          <span v-if="development" class="pill"><span class="status-dot"></span>進行中の開発</span>
         </div>
         <section>
           <div class="section-heading">
@@ -305,8 +280,7 @@ async function apply() {
                 <span class="document-icon">≡</span
                 ><span v-if="development" class="badge" :class="{ danger: stale(s) }">{{
                   stale(s) ? '変更あり・未反映' : '反映済み'
-                }}</span
-                ><span v-else class="eyebrow">MARKDOWN</span>
+                }}</span>
               </div>
               <h3>{{ s.title }}</h3>
               <small>更新 {{ date(s.updated) }}</small
@@ -320,11 +294,7 @@ async function apply() {
             >
           </div>
           <p v-if="!shownSpecs.length" class="empty">
-            {{
-              search
-                ? '一致する仕様書はありません。'
-                : 'まだ仕様書がありません。＋ボタンから追加できます。'
-            }}
+            {{ search ? '一致する仕様書はありません。' : '仕様書はありません。' }}
           </p>
           <Pager v-model="specPage" :count="development?.specs.length ?? filtered.length" />
         </section>
@@ -353,27 +323,20 @@ async function apply() {
               :key="d.id"
               :to="`/developments/${d.id}`"
               class="spec-card development-card"
-              ><span class="eyebrow">↗ DEVELOPMENT</span>
+            >
               <h3>{{ d.name }}</h3>
               <small>更新 {{ date(d.updated) }}</small
               ><span class="card-link">反映状況を確認 <b>→</b></span></RouterLink
             >
           </div>
-          <p v-if="!project.developments.length" class="empty compact">
-            開発を追加して、仕様の反映状況を管理しましょう。
-          </p>
+          <p v-if="!project.developments.length" class="empty compact">開発はありません。</p>
           <Pager v-model="devPage" :count="project.developments.length" /></section
       ></template>
     </main>
   </div>
   <Modal v-if="modal === 'project'" title="プロジェクトを作成" @close="modal = ''"
     ><form @submit.prevent="createProject">
-      <label
-        >プロジェクト名<input
-          v-model="name"
-          required
-          maxlength="100"
-          placeholder="例：チームの新しいサービス" /></label
+      <label>プロジェクト名<input v-model="name" required maxlength="100" /></label
       ><button :disabled="busy" class="full">作成する →</button>
     </form></Modal
   >

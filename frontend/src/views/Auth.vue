@@ -28,10 +28,10 @@ const strength = computed(() =>
 const title = computed(
   () =>
     ({
-      login: 'おかえりなさい',
+      login: 'ログイン',
       forgot: 'パスワードをリセット',
       reset: '新しいパスワード',
-      register: 'チームへようこそ',
+      register: 'ユーザ登録',
       verify: 'メールアドレスを確認',
     })[mode.value] || 'ログイン',
 )
@@ -67,7 +67,7 @@ async function submit() {
     if (mode.value !== 'verify' && password.value !== confirmation.value)
       throw new Error('確認用パスワードが一致しません')
     await api('/tokens', 'POST', { token, name: name.value, password: password.value })
-    done.value = '手続きが完了しました。ログインしてご利用ください。'
+    done.value = '手続きが完了しました。'
     if (mode.value === 'register' && avatar.value) {
       await api('/login', 'POST', { email: email.value, password: password.value })
       const data = new FormData()
@@ -81,26 +81,8 @@ async function submit() {
 </script>
 <template>
   <main class="auth-layout">
-    <section class="auth-story">
-      <span class="eyebrow">A SHARED SOURCE OF TRUTH</span>
-      <h1>仕様がつながる。<br />開発が進む。</h1>
-      <p>アイデアを言葉に。変更をチームに。<br />仕様書と開発のあいだを、もっとなめらかに。</p>
-      <div class="story-diagram">
-        <span>仕様書 <small>書く・共有する</small></span
-        ><b>↗</b><span>開発 <small>確認する・反映する</small></span>
-      </div>
-      <span class="story-bottom">ひとつの仕様から、チームの次の一歩へ。</span>
-    </section>
     <section class="auth-form">
-      <span class="eyebrow">WORKSPACE ACCESS</span>
-      <h2>{{ title }}</h2>
-      <p class="muted">
-        {{
-          mode === 'login'
-            ? 'アカウントにログインして、作業をはじめましょう。'
-            : '安全にアカウントの手続きを進めます。'
-        }}
-      </p>
+      <h1>{{ title }}</h1>
       <div v-if="done" class="success" role="status">
         {{ done }}<RouterLink class="button" to="/login">ログイン画面へ</RouterLink>
       </div>

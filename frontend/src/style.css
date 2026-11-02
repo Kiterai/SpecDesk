@@ -16,6 +16,8 @@
   --border: #dfe6e1;
   --muted: #798780;
   --surface: #fff;
+  --header-height: 82px;
+  --auth-width: 480px;
 }
 * {
   box-sizing: border-box;
@@ -142,16 +144,8 @@ a:focus-visible {
 .muted {
   color: var(--muted);
 }
-.eyebrow {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 1.8px;
-  color: var(--muted);
-  display: block;
-  margin-bottom: 12px;
-}
 .app-header {
-  height: 82px;
+  height: var(--header-height);
   padding: 0 44px;
   display: flex;
   align-items: center;
@@ -187,13 +181,6 @@ a:focus-visible {
   right: 3px;
   top: 1px;
   color: #c0d6a7;
-}
-.brand-note {
-  margin-left: 16px;
-  padding-left: 24px;
-  border-left: 1px solid var(--border);
-  font-size: 12px;
-  color: var(--muted);
 }
 .profile {
   font-size: 13px;
@@ -246,19 +233,10 @@ a:focus-visible {
   justify-content: space-between;
   border-bottom: 1px solid #f2d8c7;
 }
-.app-footer {
-  padding: 20px 44px;
-  font-size: 11px;
-  letter-spacing: 1px;
-  color: var(--muted);
-  border-top: 1px solid var(--border);
-  display: flex;
-  justify-content: space-between;
-}
 .workspace {
   display: grid;
   grid-template-columns: 262px minmax(0, 1fr);
-  min-height: calc(100vh - 141px);
+  min-height: calc(100vh - var(--header-height));
 }
 .sidebar {
   padding: 30px 24px;
@@ -277,17 +255,6 @@ a:focus-visible {
 }
 .sidebar-home span {
   font-size: 13px;
-}
-.sidebar > .eyebrow {
-  margin-top: 18px;
-}
-.sidebar h2 {
-  font-size: 24px;
-  line-height: 1.6;
-}
-.sidebar p {
-  font-size: 12px;
-  line-height: 1.9;
 }
 .project-name {
   font-size: 22px;
@@ -350,17 +317,6 @@ a:focus-visible {
   margin-bottom: 16px;
   font-size: 12px;
   overflow-wrap: anywhere;
-}
-.sidebar-tip {
-  margin-top: auto;
-  padding-top: 64px;
-  color: #738478;
-}
-.sidebar-tip > span {
-  font-size: 24px;
-}
-.sidebar-tip p {
-  font-size: 11px;
 }
 .main-content {
   padding: 45px 48px 70px;
@@ -495,11 +451,6 @@ a:focus-visible {
   align-items: center;
   margin-bottom: 17px;
 }
-.card-top .eyebrow {
-  margin-bottom: 0;
-  font-size: 8px;
-  letter-spacing: 1px;
-}
 .document-icon {
   background: #eef4ed;
   width: 29px;
@@ -557,10 +508,6 @@ a:focus-visible {
 }
 .development-card {
   min-height: 155px;
-}
-.development-card .eyebrow {
-  color: #72977e;
-  font-size: 9px;
 }
 .badge {
   font-size: 10px;
@@ -697,81 +644,20 @@ a:focus-visible {
   display: block;
 }
 .auth-layout {
-  max-width: 1150px;
+  width: calc(100% - 32px);
+  max-width: var(--auth-width);
   margin: 64px auto;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  min-height: 610px;
   background: #fff;
   border: 1px solid var(--border);
   border-radius: 14px;
   overflow: hidden;
 }
-.auth-story {
-  background: #1f473b;
-  color: #edf4ec;
-  padding: 62px 48px;
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-}
-.auth-story .eyebrow {
-  color: #9fbbac;
-  font-size: 9px;
-  margin-bottom: 40px;
-}
-.auth-story h1 {
-  font-size: 40px;
-  line-height: 1.6;
-  font-weight: 500;
-  letter-spacing: -1.5px;
-}
-.auth-story p {
-  font-size: 13px;
-  color: #b4c9bb;
-  line-height: 2;
-}
-.story-diagram {
-  display: flex;
-  align-items: center;
-  gap: 15px;
-  width: 100%;
-  margin: 45px 0;
-}
-.story-diagram > span {
-  border: 1px solid #72988270;
-  padding: 22px 16px;
-  border-radius: 8px;
-  flex: 1;
-  background: #ffffff05;
-}
-.story-diagram small {
-  display: block;
-  font-size: 9px;
-  color: #a6bdad;
-  margin-top: 6px;
-}
-.story-diagram > b {
-  font-size: 25px;
-  font-weight: 300;
-  color: #b7cfb4;
-}
-.story-bottom {
-  font-size: 10px;
-  color: #93af9d;
-  margin-top: auto;
-}
 .auth-form {
-  padding: 62px 54px;
+  padding: 40px;
 }
-.auth-form h2 {
+.auth-form h1 {
   font-size: 27px;
-  margin-bottom: 12px;
-}
-.auth-form > .muted {
-  font-size: 12px;
-  margin-bottom: 32px;
+  margin-bottom: 28px;
 }
 .auth-form label {
   font-size: 12px;
@@ -805,7 +691,7 @@ meter {
   padding: 45px 35px 70px;
   max-width: 1030px;
   margin: 0 auto;
-  min-height: calc(100vh - 141px);
+  min-height: calc(100vh - var(--header-height));
 }
 .settings-panel {
   padding: 28px;
@@ -874,7 +760,7 @@ meter {
   padding: 26px 40px 48px;
   max-width: 1800px;
   margin: auto;
-  min-height: calc(100vh - 141px);
+  min-height: calc(100vh - var(--header-height));
 }
 .editor-heading {
   display: flex;
@@ -885,9 +771,6 @@ meter {
 }
 .editor-title {
   min-width: 0;
-}
-.editor-title .eyebrow {
-  margin-bottom: 7px;
 }
 .title-button {
   background: none;
@@ -1000,11 +883,13 @@ meter {
   overflow-wrap: anywhere;
   font-size: 13px;
 }
-.markdown-preview > .eyebrow {
+.preview-label {
+  display: block;
+  color: var(--muted);
   border-bottom: 1px solid #edf1eb;
   padding-bottom: 16px;
   margin-bottom: 22px;
-  font-size: 9px;
+  font-size: 12px;
 }
 .markdown-preview h1 {
   font-size: 28px;
@@ -1157,18 +1042,6 @@ meter {
   .workspace {
     grid-template-columns: 230px minmax(0, 1fr);
   }
-  .auth-layout {
-    margin: 35px 25px;
-  }
-  .auth-story {
-    padding: 45px 30px;
-  }
-  .auth-story h1 {
-    font-size: 33px;
-  }
-  .auth-form {
-    padding: 45px 30px;
-  }
   .editor-heading {
     align-items: flex-start;
   }
@@ -1180,17 +1053,13 @@ meter {
   .editor-actions .save-status {
     order: 3;
   }
-  .brand-note {
-    display: none;
-  }
 }
 @media (max-width: 720px) {
-  .app-header {
-    height: 68px;
-    padding: 0 20px;
+  :root {
+    --header-height: 68px;
   }
-  .app-header > .muted {
-    display: none;
+  .app-header {
+    padding: 0 20px;
   }
   .brand strong {
     font-size: 20px;
@@ -1203,16 +1072,8 @@ meter {
     border-right: 0;
     border-bottom: 1px solid var(--border);
   }
-  .sidebar-home,
-  .sidebar-tip,
-  .sidebar > .eyebrow {
+  .sidebar-home {
     display: none;
-  }
-  .sidebar h2 {
-    font-size: 18px;
-  }
-  .sidebar > p {
-    margin: 0 0 10px;
   }
   .sidebar > .full {
     max-width: 260px;
@@ -1282,26 +1143,7 @@ meter {
     gap: 5px;
   }
   .auth-layout {
-    display: block;
-    margin: 22px 16px;
-  }
-  .auth-story {
-    padding: 28px;
-  }
-  .auth-story .eyebrow {
-    margin-bottom: 15px;
-  }
-  .auth-story h1 {
-    font-size: 28px;
-    line-height: 1.4;
-  }
-  .auth-story p {
-    font-size: 12px;
-    margin-bottom: 0;
-  }
-  .story-diagram,
-  .story-bottom {
-    display: none;
+    margin: 22px auto;
   }
   .auth-form {
     padding: 30px 26px;
@@ -1370,9 +1212,6 @@ meter {
   }
   .invite-form label {
     width: 100%;
-  }
-  .app-footer {
-    padding: 18px 20px;
   }
   .modal {
     padding: 22px;

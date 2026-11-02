@@ -259,8 +259,7 @@ async function openHistory() {
     <RouterLink class="breadcrumb" :to="`/projects/${projectId}`">← プロジェクトに戻る</RouterLink>
     <div class="editor-heading">
       <div class="editor-title">
-        <span class="eyebrow">SPECIFICATION / MARKDOWN</span
-        ><input
+        <input
           v-if="titleEditing"
           v-model="title"
           @keydown.enter="saveTitle"
@@ -299,9 +298,8 @@ async function openHistory() {
     <div class="editor-panes" :class="{ single: !preview }">
       <div ref="editorHost" class="editor-host"></div>
       <article v-if="preview" class="markdown-preview">
-        <span class="eyebrow">PREVIEW</span>
+        <span class="preview-label">プレビュー</span>
         <div v-html="rendered"></div>
-        <p v-if="!body" class="muted">ここにプレビューが表示されます。</p>
       </article>
     </div>
     <section class="attachments">

@@ -76,16 +76,8 @@ async function manage(u: User, remove = false) {
 </script>
 <template>
   <main class="account-page">
-    <RouterLink to="/" class="breadcrumb">← ホームに戻る</RouterLink
-    ><span class="eyebrow">{{ isAdmin ? 'ADMINISTRATION' : 'YOUR ACCOUNT' }}</span>
+    <RouterLink to="/" class="breadcrumb">← ホームに戻る</RouterLink>
     <h1>{{ isAdmin ? 'システム管理' : 'ユーザ設定' }}</h1>
-    <p class="muted">
-      {{
-        isAdmin
-          ? 'チームへの招待と、アカウントの管理。'
-          : 'チームに表示するプロフィールと、ログイン情報を管理します。'
-      }}
-    </p>
     <p v-if="result" class="success" role="status">{{ result }}</p>
     <template v-if="!isAdmin"
       ><section class="settings-panel">
