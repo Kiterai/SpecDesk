@@ -9,8 +9,9 @@ import { LoroDoc } from 'loro-crdt/browser'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { diffLines } from 'diff'
-import { api, run, date, notice, RECONNECT_MS, type User } from '../api'
+import { api, ApiError, run, date, notice, RECONNECT_MS, MAX_NAME_LENGTH, type User } from '../api'
 import Modal from '../components/Modal.vue'
+import { projectBreadcrumbs, usePageBreadcrumbs } from '../navigation'
 interface Asset {
   id: string
   name: string
@@ -27,6 +28,8 @@ const route = useRoute(),
   sid = String(route.params.id)
 const title = ref(''),
   projectId = ref(''),
+  projectName = ref(''),
+  unavailable = ref(''),
   titleEditing = ref(false),
   body = ref(''),
   assets = ref<Asset[]>([]),
@@ -42,6 +45,11 @@ const title = ref(''),
   contextMenu = ref<{ x: number; y: number }>()
 const editorHost = ref<HTMLElement>(),
   fileInput = ref<HTMLInputElement>()
+usePageBreadcrumbs(() =>
+  projectId.value
+    ? projectBreadcrumbs({ id: projectId.value, name: projectName.value }, '仕様', title.value)
+    : [],
+)
 const rendered = computed(() =>
   DOMPurify.sanitize(marked.parse(body.value, { async: false }) as string),
 )
@@ -133,13 +141,21 @@ function connect() {
       ws.close()
     }
   }
-  ws.onclose = () => {
+  ws.onclose = async () => {
     connected.value = false
     editors.value = []
-    if (!disposed) {
-      api('/me').catch(() => {})
-      retry = setTimeout(connect, RECONNECT_MS)
+    if (disposed || unavailable.value) return
+    try {
+      await api(`/specs/${sid}`)
+    } catch (error) {
+      if (error instanceof ApiError && [403, 404].includes(error.status)) {
+        unavailable.value = error.message
+        ready.value = false
+        view?.dispatch({ effects: editable.reconfigure(EditorView.editable.of(false)) })
+        return
+      }
     }
+    if (!disposed) retry = setTimeout(connect, RECONNECT_MS)
   }
 }
 import { Compartment } from '@codemirror/state'
@@ -149,6 +165,7 @@ onMounted(async () => {
     const s = await api(`/specs/${sid}`)
     title.value = s.title
     projectId.value = s.project_id
+    projectName.value = s.project_name
     assets.value = s.assets
     view = new EditorView({
       parent: editorHost.value,
@@ -256,7 +273,6 @@ async function openHistory() {
 </script>
 <template>
   <main class="editor-page" @click="contextMenu = undefined">
-    <RouterLink class="breadcrumb" :to="`/projects/${projectId}`">← プロジェクトに戻る</RouterLink>
     <div class="editor-heading">
       <div class="editor-title">
         <input
@@ -264,9 +280,14 @@ async function openHistory() {
           v-model="title"
           @keydown.enter="saveTitle"
           @blur="saveTitle"
-          maxlength="100"
+          :maxlength="MAX_NAME_LENGTH"
           aria-label="仕様書タイトル"
-        /><button v-else class="title-button" @click="titleEditing = true">
+        /><button
+          v-else
+          class="title-button"
+          :disabled="!!unavailable"
+          @click="titleEditing = true"
+        >
           {{ title || '読み込み中…' }} <small>✎</small>
         </button>
       </div>
@@ -282,7 +303,9 @@ async function openHistory() {
         </div>
         <span class="save-status"
           ><span class="status-dot" :class="{ offline: !connected }"></span
-          >{{ !connected ? '再接続を待機中' : pending ? '保存中…' : 'すべて保存済み' }}</span
+          >{{
+            unavailable || (!connected ? '再接続を待機中' : pending ? '保存中…' : 'すべて保存済み')
+          }}</span
         ><button class="secondary" @click="openHistory">◷ 編集履歴</button>
       </div>
     </div>

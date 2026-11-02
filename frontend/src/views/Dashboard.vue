@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   api,
@@ -7,6 +7,8 @@ import {
   date,
   PAGE_SIZE,
   PRESENCE_POLL_MS,
+  MAX_NAME_LENGTH,
+  ApiError,
   type Project,
   type Development,
   type User,
@@ -14,6 +16,8 @@ import {
 } from '../api'
 import Modal from '../components/Modal.vue'
 import Pager from '../components/Pager.vue'
+import ContextMenu from '../components/ContextMenu.vue'
+import { projectBreadcrumbs, usePageBreadcrumbs } from '../navigation'
 const route = useRoute(),
   router = useRouter()
 const projects = ref<Project[]>([]),
@@ -32,6 +36,44 @@ const specPage = ref(1),
   pickerPage = ref(1),
   presence = ref<Record<string, User[]>>({})
 const isNew = computed(() => route.path.endsWith('/new-development'))
+type Target = { kind: 'spec' | 'development' | 'reference'; id: string; name: string }
+const target = ref<Target>(),
+  newName = ref(''),
+  operationError = ref(''),
+  referencing = ref<{ id: string; name: string }[]>([]),
+  checkingReferences = ref(false)
+const context = ref<{ x: number; y: number; target: Target }>()
+const contextItems = computed(() => {
+  const item = context.value?.target
+  if (!item) return []
+  return item.kind === 'reference'
+    ? [{ label: '参照を削除', danger: true, run: () => openDelete(item) }]
+    : [
+        { label: '名前を変更', run: () => openRename(item) },
+        { label: '削除', danger: true, run: () => openDelete(item) },
+      ]
+})
+const lastReference = computed(
+  () => target.value?.kind === 'reference' && (development.value?.specs.length || 0) <= 1,
+)
+const deleteBlocked = computed(
+  () =>
+    checkingReferences.value ||
+    referencing.value.length > 0 ||
+    lastReference.value ||
+    !!operationError.value,
+)
+usePageBreadcrumbs(() =>
+  !project.value
+    ? route.path === '/'
+      ? [{ label: 'プロジェクト一覧' }]
+      : []
+    : projectBreadcrumbs(
+        project.value,
+        development.value || isNew.value ? '開発' : undefined,
+        development.value?.name || (isNew.value ? '新規開発' : undefined),
+      ),
+)
 const filtered = computed(() =>
   (project.value?.specs || []).filter((s) =>
     s.title.toLowerCase().includes(search.value.toLowerCase()),
@@ -55,6 +97,18 @@ const shownDevs = computed(
     [],
 )
 watch(search, () => (specPage.value = 1))
+watch(
+  () => development.value?.specs.length ?? filtered.value.length,
+  (count) => {
+    specPage.value = Math.min(specPage.value, Math.max(1, Math.ceil(count / PAGE_SIZE)))
+  },
+)
+watch(
+  () => project.value?.developments.length || 0,
+  (count) => {
+    devPage.value = Math.min(devPage.value, Math.max(1, Math.ceil(count / PAGE_SIZE)))
+  },
+)
 function stale(spec: Spec) {
   return spec.applied == null || spec.updated > spec.applied
 }
@@ -78,6 +132,8 @@ let timer: ReturnType<typeof setInterval>
 onMounted(async () => {
   await run(load)
   loading.value = false
+  await nextTick()
+  if (route.hash) document.getElementById(route.hash.slice(1))?.scrollIntoView()
   await poll()
   timer = setInterval(poll, PRESENCE_POLL_MS)
 })
@@ -141,15 +197,87 @@ async function apply() {
     await load()
   })
 }
+function openContext(event: MouseEvent, item: Target) {
+  context.value = { x: event.clientX, y: event.clientY, target: item }
+}
+function openKeyboardContext(event: KeyboardEvent, item: Target) {
+  if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
+  event.preventDefault()
+  const bounds = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  context.value = { x: bounds.left, y: bounds.bottom, target: item }
+}
+function openRename(item: Target) {
+  target.value = item
+  newName.value = item.name
+  operationError.value = ''
+  modal.value = 'rename'
+}
+async function openDelete(item: Target) {
+  target.value = item
+  referencing.value = []
+  operationError.value = ''
+  checkingReferences.value = item.kind === 'spec'
+  modal.value = 'delete'
+  if (item.kind === 'spec') {
+    try {
+      const references = await api<{ id: string; name: string }[]>(`/specs/${item.id}/references`)
+      if (target.value?.id === item.id && target.value.kind === item.kind)
+        referencing.value = references
+    } catch (error) {
+      if (target.value?.id === item.id)
+        operationError.value = error instanceof Error ? error.message : '参照情報を取得できません'
+    } finally {
+      if (target.value?.id === item.id) checkingReferences.value = false
+    }
+  }
+}
+async function renameTarget() {
+  if (!target.value || busy.value) return
+  busy.value = true
+  operationError.value = ''
+  try {
+    const item = target.value
+    await api(
+      item.kind === 'spec' ? `/specs/${item.id}` : `/developments/${item.id}`,
+      'PUT',
+      item.kind === 'spec' ? { title: newName.value } : { name: newName.value },
+    )
+    modal.value = ''
+    await load()
+  } catch (error) {
+    operationError.value = error instanceof Error ? error.message : '名前を変更できません'
+  } finally {
+    busy.value = false
+  }
+}
+async function deleteTarget() {
+  if (!target.value || busy.value || deleteBlocked.value) return
+  busy.value = true
+  try {
+    const item = target.value
+    const path =
+      item.kind === 'reference'
+        ? `/developments/${development.value!.id}/specs/${item.id}`
+        : item.kind === 'spec'
+          ? `/specs/${item.id}`
+          : `/developments/${item.id}`
+    await api(path, 'DELETE')
+    modal.value = ''
+    await load()
+  } catch (error) {
+    operationError.value = error instanceof Error ? error.message : '削除できません'
+    if (error instanceof ApiError && error.data.developments)
+      referencing.value = error.data.developments
+  } finally {
+    busy.value = false
+  }
+}
 </script>
 <template>
   <div class="workspace">
     <aside class="sidebar">
-      <RouterLink to="/" class="sidebar-home">⌂ <span>ホーム</span></RouterLink
-      ><template v-if="project"
-        ><RouterLink :to="`/projects/${project.id}`" class="project-name">{{
-          project.name
-        }}</RouterLink>
+      <template v-if="project"
+        ><div class="project-name">{{ project.name }}</div>
         <div class="project-stats">
           <div>
             <b>{{ project.specs.length }}</b
@@ -198,10 +326,7 @@ async function apply() {
         </div>
         <p v-if="!projects.length" class="empty">プロジェクトはありません。</p></template
       >
-      <template v-else-if="isNew"
-        ><RouterLink class="breadcrumb" :to="`/projects/${project.id}`"
-          >{{ project.name }} / 開発</RouterLink
-        >
+      <template v-else-if="isNew">
         <h1>新規開発</h1>
         <form @submit.prevent="createDev">
           <label class="dev-name"
@@ -212,7 +337,7 @@ async function apply() {
               仕様書を選択 <span class="count">{{ selected.length }}</span>
             </h2>
           </div>
-          <div class="card-grid">
+          <div class="card-grid compact-grid">
             <label
               v-for="s in filtered.slice((specPage - 1) * PAGE_SIZE, specPage * PAGE_SIZE)"
               :key="s.id"
@@ -232,17 +357,24 @@ async function apply() {
           </div>
         </form></template
       >
-      <template v-else
-        ><RouterLink v-if="development" class="breadcrumb" :to="`/projects/${project.id}`"
-          >{{ project.name }} / 開発</RouterLink
-        >
+      <template v-else>
         <div class="page-heading">
-          <div>
+          <div class="heading-with-action">
             <h1>{{ development?.name || project.name }}</h1>
+            <button
+              v-if="development"
+              class="secondary"
+              :disabled="busy"
+              @click="
+                openRename({ kind: 'development', id: development.id, name: development.name })
+              "
+            >
+              名前を変更
+            </button>
           </div>
           <span v-if="development" class="pill"><span class="status-dot"></span>進行中の開発</span>
         </div>
-        <section>
+        <section id="specifications">
           <div class="section-heading">
             <h2>
               仕様書一覧
@@ -269,16 +401,29 @@ async function apply() {
               </button>
             </div>
           </div>
-          <div class="card-grid">
+          <div class="card-grid compact-grid">
             <RouterLink
               v-for="s in shownSpecs"
               :key="s.id"
               :to="`/specs/${s.id}`"
               class="spec-card"
               :class="{ stale: development && stale(s) }"
-              ><div class="card-top">
-                <span class="document-icon">≡</span
-                ><span v-if="development" class="badge" :class="{ danger: stale(s) }">{{
+              @contextmenu.prevent.stop="
+                openContext($event, {
+                  kind: development ? 'reference' : 'spec',
+                  id: s.id,
+                  name: s.title,
+                })
+              "
+              @keydown="
+                openKeyboardContext($event, {
+                  kind: development ? 'reference' : 'spec',
+                  id: s.id,
+                  name: s.title,
+                })
+              "
+              ><div v-if="development" class="card-top">
+                <span class="badge" :class="{ danger: stale(s) }">{{
                   stale(s) ? '変更あり・未反映' : '反映済み'
                 }}</span>
               </div>
@@ -305,7 +450,7 @@ async function apply() {
           </p>
           <button :disabled="busy" @click="modal = 'apply'">✓ 仕様の適用</button>
         </div>
-        <section v-else class="developments-section">
+        <section v-else id="developments" class="developments-section">
           <div class="section-heading">
             <h2>
               開発一覧 <span class="count">{{ project.developments.length }}</span>
@@ -317,12 +462,18 @@ async function apply() {
               >＋</RouterLink
             >
           </div>
-          <div class="card-grid">
+          <div class="card-grid compact-grid">
             <RouterLink
               v-for="d in shownDevs"
               :key="d.id"
               :to="`/developments/${d.id}`"
               class="spec-card development-card"
+              @contextmenu.prevent.stop="
+                openContext($event, { kind: 'development', id: d.id, name: d.name })
+              "
+              @keydown="
+                openKeyboardContext($event, { kind: 'development', id: d.id, name: d.name })
+              "
             >
               <h3>{{ d.name }}</h3>
               <small>更新 {{ date(d.updated) }}</small
@@ -357,7 +508,7 @@ async function apply() {
   >
   <Modal v-if="modal === 'specs'" title="開発に仕様書を追加" wide @close="modal = ''"
     ><form @submit.prevent="addSpecs">
-      <div class="card-grid">
+      <div class="card-grid compact-grid">
         <label v-for="s in pagedPicker" :key="s.id" class="select-card"
           ><input type="checkbox" :value="s.id" v-model="selected" /><strong>{{ s.title }}</strong
           ><small>{{ date(s.updated) }}</small></label
@@ -378,4 +529,57 @@ async function apply() {
     </p>
     <button class="full" :disabled="busy" @click="apply">反映済みとして記録</button></Modal
   >
+  <ContextMenu
+    v-if="context"
+    :key="`${context.target.kind}:${context.target.id}:${context.x}:${context.y}`"
+    :x="context.x"
+    :y="context.y"
+    :items="contextItems"
+    @close="context = undefined"
+  />
+  <Modal v-if="modal === 'rename' && target" title="名前を変更" @close="!busy && (modal = '')">
+    <form @submit.prevent="renameTarget">
+      <label
+        >新しい名前<input v-model="newName" :maxlength="MAX_NAME_LENGTH" required :disabled="busy"
+      /></label>
+      <p v-if="operationError" class="removed" role="alert">{{ operationError }}</p>
+      <div class="modal-actions">
+        <button type="button" class="secondary" :disabled="busy" @click="modal = ''">
+          キャンセル</button
+        ><button :disabled="busy || !newName.trim()">OK</button>
+      </div>
+    </form>
+  </Modal>
+  <Modal
+    v-if="modal === 'delete' && target"
+    :title="target.kind === 'reference' ? '参照を削除' : '削除の確認'"
+    @close="!busy && (modal = '')"
+  >
+    <p v-if="target.kind === 'reference'">
+      「{{ target.name }}」への参照を削除します。仕様書本体は削除されません。
+    </p>
+    <p v-else-if="target.kind === 'development'">
+      開発「{{ target.name }}」を削除します。仕様書本体は削除されません。
+    </p>
+    <p v-else>仕様書「{{ target.name }}」と編集履歴・添付画像を削除します。元に戻せません。</p>
+    <p v-if="checkingReferences" role="status">参照情報を確認中…</p>
+    <template v-if="referencing.length"
+      ><p class="removed">次の開発から参照されているため削除できません。</p>
+      <ul class="reference-list">
+        <li v-for="item in referencing" :key="item.id">
+          <RouterLink :to="`/developments/${item.id}`">{{ item.name }}</RouterLink>
+        </li>
+      </ul></template
+    >
+    <p v-if="lastReference" class="removed" role="alert">
+      開発には仕様書が1個以上必要です。最後の参照は削除できません。
+    </p>
+    <p v-if="operationError" class="removed" role="alert">{{ operationError }}</p>
+    <div class="modal-actions">
+      <button class="secondary" :disabled="busy" @click="modal = ''">キャンセル</button
+      ><button class="danger-button" :disabled="busy || deleteBlocked" @click="deleteTarget">
+        OK
+      </button>
+    </div>
+  </Modal>
 </template>

@@ -24,7 +24,9 @@ function key(e: KeyboardEvent) {
 }
 onMounted(() => {
   document.addEventListener('keydown', key)
-  panel.value?.querySelector<HTMLElement>('input,button')?.focus()
+  const firstInput = panel.value?.querySelector<HTMLElement>('input:not([disabled])')
+  const firstControl = firstInput || panel.value?.querySelector<HTMLElement>('button')
+  firstControl?.focus()
 })
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', key)

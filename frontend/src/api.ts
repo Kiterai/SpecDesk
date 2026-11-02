@@ -30,6 +30,15 @@ export const notice = ref('')
 export const PAGE_SIZE = 18
 export const PRESENCE_POLL_MS = 4000
 export const RECONNECT_MS = 2500
+export const MAX_NAME_LENGTH = 200
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    public data: { error?: string; developments?: { id: string; name: string }[] },
+  ) {
+    super(data.error || '処理に失敗しました')
+  }
+}
 export const date = (value?: number | null) =>
   value ? new Date(value).toLocaleString('ja-JP') : '未反映'
 export async function api<T = any>(path: string, method = 'GET', body?: unknown): Promise<T> {
@@ -45,7 +54,7 @@ export async function api<T = any>(path: string, method = 'GET', body?: unknown)
       user.value = null
       if (wasSignedIn) window.dispatchEvent(new Event('specdesk:unauthorized'))
     }
-    throw new Error(data.error || '処理に失敗しました')
+    throw new ApiError(response.status, data)
   }
   return response.json()
 }

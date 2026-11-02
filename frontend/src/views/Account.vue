@@ -3,9 +3,11 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, user, run, type User } from '../api'
 import Modal from '../components/Modal.vue'
+import { usePageBreadcrumbs } from '../navigation'
 const route = useRoute(),
   router = useRouter(),
   isAdmin = computed(() => route.path === '/admin')
+usePageBreadcrumbs(() => [{ label: isAdmin.value ? 'システム管理' : 'ユーザ設定' }])
 const name = ref(user.value?.name || ''),
   email = ref(user.value?.email || ''),
   password = ref(''),
@@ -76,7 +78,6 @@ async function manage(u: User, remove = false) {
 </script>
 <template>
   <main class="account-page">
-    <RouterLink to="/" class="breadcrumb">← ホームに戻る</RouterLink>
     <h1>{{ isAdmin ? 'システム管理' : 'ユーザ設定' }}</h1>
     <p v-if="result" class="success" role="status">{{ result }}</p>
     <template v-if="!isAdmin"

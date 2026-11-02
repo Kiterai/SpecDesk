@@ -243,6 +243,26 @@ try {
   const page = await fetch(`${base}/projects/${project.id}`)
   assert.equal(page.status, 200)
   assert.ok(page.headers.get('content-security-policy').includes('wasm-unsafe-eval'))
+  const beforeRename = await admin(`/specs/${spec.id}`)
+  const beforeDevRename = await admin(`/developments/${dev.id}`)
+  await admin(`/specs/${spec.id}`, 'PUT', { title: '改名した仕様書' })
+  await admin(`/developments/${dev.id}`, 'PUT', { name: '改名した開発' })
+  assert.equal((await admin(`/specs/${spec.id}`)).updated, beforeRename.updated)
+  assert.equal((await admin(`/developments/${dev.id}`)).updated, beforeDevRename.updated)
+  const references = await admin(`/specs/${spec.id}/references`)
+  assert.equal(references[0].name, '改名した開発')
+  const blocked = await admin(`/specs/${spec.id}`, 'DELETE', undefined, 409)
+  assert.equal(blocked.developments[0].name, '改名した開発')
+  const removable = await admin(`/projects/${project.id}/specs`, 'POST')
+  await admin(`/developments/${dev.id}/specs`, 'POST', { specs: [removable.id] })
+  await admin(`/developments/${dev.id}/specs/${removable.id}`, 'DELETE')
+  await admin(`/specs/${removable.id}`)
+  await admin(`/specs/${removable.id}`, 'DELETE')
+  await admin(`/specs/${removable.id}`, 'GET', undefined, 404)
+  await admin(`/developments/${dev.id}/specs/${spec.id}`, 'DELETE', undefined, 409)
+  await admin(`/developments/${dev.id}`, 'DELETE')
+  await admin(`/specs/${spec.id}`)
+  assert.deepEqual(await admin(`/specs/${spec.id}/references`), [])
   await admin('/logout', 'POST')
   await admin('/me', 'GET', undefined, 401)
   const freshCookie = await admin('/login', 'POST', { email: adminEmail, password: adminPassword })
@@ -250,7 +270,7 @@ try {
   await first.wait(first.isClosed)
   await second.wait(second.isClosed)
   console.log(
-    'PASS: 認証・Origin・共同編集（同時変更含む）・永続化・履歴・開発反映・画像・管理者保護・SPA配信',
+    'PASS: 認証・Origin・共同編集（同時変更含む）・永続化・履歴・開発反映・画像・改名と日時維持・参照元表示・参照解除・削除・管理者保護・SPA配信',
   )
   console.log(
     skipMail
