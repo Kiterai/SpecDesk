@@ -151,6 +151,10 @@ describe('実装とレビューのカード・入力UI', () => {
     expect(html).toContain('patch-removed')
     expect(html).toContain('&lt;script&gt;')
     expect(html).not.toContain('<script>')
+    expect(html).not.toContain('a/specs/s.md')
+    expect(html).not.toContain('b/specs/s.md')
+    expect(html).toContain('aria-label="変更前の行番号">1</span>')
+    expect(html).toContain('aria-label="変更後の行番号">1</span>')
   })
   it('初回・変更なしのdiffの説明を表示する', async () => {
     expect(

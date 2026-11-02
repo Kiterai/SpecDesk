@@ -37,7 +37,7 @@ const changeLabel = { added: '追加', modified: '変更', removed: '削除' }
       <pre
         v-if="spec.unified_diff"
         class="implementation-unified-diff"
-      ><span v-for="(line,index) in unifiedDiffLines(spec.unified_diff)" :key="index" :class="`patch-line patch-${line.kind}`">{{ line.text || ' ' }}</span></pre>
+      ><span v-for="(line,index) in unifiedDiffLines(spec.unified_diff)" :key="index" :class="`patch-line patch-${line.kind}`"><span class="patch-number" aria-label="変更前の行番号">{{ line.oldLine ?? '' }}</span><span class="patch-number" aria-label="変更後の行番号">{{ line.newLine ?? '' }}</span><span class="patch-text">{{ line.text || ' ' }}</span></span></pre>
       <p v-else class="muted diff-note">
         {{
           spec.change === 'added'

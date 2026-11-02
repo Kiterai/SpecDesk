@@ -105,6 +105,93 @@ fn typing_is_one_revision_and_one_composed_patch() {
 }
 
 #[test]
+fn deleting_restoring_and_deleting_lines_is_one_net_patch() {
+    for removed in ["対象🙂\n", "対象🙂\n次の行\n"] {
+        let f = fixture();
+        let text = f.left.get_text("content");
+        text.insert(0, &format!("先頭\n{removed}末尾")).unwrap();
+        push(&f, &f.left, &f.a, 100_000);
+        close_units(&f.app.db(), &f.sid).unwrap();
+        text.delete(3, removed.chars().count()).unwrap();
+        push(&f, &f.left, &f.a, 101_000);
+        text.insert(3, removed).unwrap();
+        push(&f, &f.left, &f.a, 102_000);
+        let restored = history(&f.app.db(), &f.sid).unwrap();
+        assert_eq!(restored[0]["patches"].as_array().unwrap().len(), 1);
+        assert_eq!(restored[0]["patches"][0]["removed"], removed);
+        assert_eq!(restored[0]["patches"][0]["inserted"], removed);
+        text.delete(3, removed.chars().count()).unwrap();
+        push(&f, &f.left, &f.a, 103_000);
+        let h = history(&f.app.db(), &f.sid).unwrap();
+        assert_eq!(h[0]["patches"].as_array().unwrap().len(), 1);
+        assert_eq!(h[0]["patches"][0]["removed"], removed);
+        assert_eq!(h[0]["patches"][0]["inserted"], "");
+    }
+}
+
+#[test]
+fn multiline_history_does_not_compose_across_another_users_edit_or_a_long_pause() {
+    for intervening_user in [false, true] {
+        let f = fixture();
+        let text = f.left.get_text("content");
+        text.insert(0, "先頭\n対象\n末尾").unwrap();
+        push(&f, &f.left, &f.a, 100_000);
+        close_units(&f.app.db(), &f.sid).unwrap();
+        text.delete(3, 3).unwrap();
+        push(&f, &f.left, &f.a, 101_000);
+        if intervening_user {
+            sync(&f, &f.right);
+            f.right.get_text("content").insert(5, "他").unwrap();
+            push(&f, &f.right, &f.b, 102_000);
+            sync(&f, &f.left);
+        }
+        text.insert(3, "対象\n").unwrap();
+        push(
+            &f,
+            &f.left,
+            &f.a,
+            if intervening_user { 103_000 } else { 120_000 },
+        );
+        let patches: i64 = f.app.db().query_row(
+            "SELECT count(*) FROM revision_patches p JOIN revisions r ON r.id=p.revision_id WHERE r.user_id=?",
+            [&f.a.id], |r| r.get(0),
+        ).unwrap();
+        assert_eq!(patches, 3);
+    }
+}
+
+#[test]
+fn composing_into_an_older_other_users_revision_breaks_multiline_continuity() {
+    let f = fixture();
+    let text = f.left.get_text("content");
+    text.insert(0, "先頭\n対象\n末尾").unwrap();
+    push(&f, &f.left, &f.a, 100_000);
+    close_units(&f.app.db(), &f.sid).unwrap();
+    sync(&f, &f.right);
+    f.right.get_text("content").insert(0, "他").unwrap();
+    push(&f, &f.right, &f.b, 101_000);
+    sync(&f, &f.left);
+    text.delete(4, 3).unwrap();
+    push(&f, &f.left, &f.a, 102_000);
+    sync(&f, &f.right);
+    f.right.get_text("content").insert(1, "者").unwrap();
+    push(&f, &f.right, &f.b, 103_000);
+    sync(&f, &f.left);
+    text.insert(5, "対象\n").unwrap();
+    push(&f, &f.left, &f.a, 104_000);
+    let h = history(&f.app.db(), &f.sid).unwrap();
+    assert_eq!(h[0]["patches"].as_array().unwrap().len(), 2);
+    let bob = h
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["user_name"] == "Bob")
+        .unwrap();
+    assert_eq!(bob["patches"].as_array().unwrap().len(), 1);
+    assert_eq!(bob["patches"][0]["inserted"], "他者");
+}
+
+#[test]
 fn two_hundred_characters_or_ten_seconds_bound_the_unit() {
     let f = fixture();
     f.left

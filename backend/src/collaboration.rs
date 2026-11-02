@@ -237,12 +237,20 @@ fn choose_unit(
     Ok(rid)
 }
 
-fn compose_patch(previous: &mut Patch, next: &Patch) -> bool {
-    if previous.line_key != next.line_key
-        || previous.inserted.contains('\n')
-        || previous.removed.contains('\n')
-        || next.inserted.contains('\n')
-        || next.removed.contains('\n')
+fn compose_patch(previous: &mut Patch, next: &Patch, consecutive: bool) -> bool {
+    // A restored newline has a new CRDT identity. Only use its textual position
+    // when no other patch intervened, and both edits start at exactly the same place.
+    let same_origin = consecutive
+        && previous.line == next.line
+        && previous.column == next.column
+        && next.updated >= previous.updated
+        && next.updated - previous.updated <= HISTORY_WINDOW_MS;
+    if !same_origin
+        && (previous.line_key != next.line_key
+            || previous.inserted.contains('\n')
+            || previous.removed.contains('\n')
+            || next.inserted.contains('\n')
+            || next.removed.contains('\n'))
     {
         return false;
     }
@@ -283,7 +291,7 @@ fn compose_patch(previous: &mut Patch, next: &Patch) -> bool {
     false
 }
 
-fn append_patch(db: &Connection, rid: &str, patch: Patch) -> AppResult<()> {
+fn append_patch(db: &Connection, rid: &str, patch: Patch, uninterrupted: bool) -> AppResult<()> {
     let last: Option<(i64, String)> = db
         .query_row(
             "SELECT id,patch FROM revision_patches WHERE revision_id=? ORDER BY id DESC LIMIT 1",
@@ -294,7 +302,11 @@ fn append_patch(db: &Connection, rid: &str, patch: Patch) -> AppResult<()> {
     if let Some((pid, json)) = last {
         let mut previous: Patch =
             serde_json::from_str(&json).map_err(|_| bad("履歴差分を読み込めません"))?;
-        if compose_patch(&mut previous, &patch) {
+        let latest: i64 = db.query_row(
+            "SELECT p.id FROM revision_patches p JOIN revisions r ON r.id=p.revision_id WHERE r.spec_id=(SELECT spec_id FROM revisions WHERE id=?) ORDER BY p.id DESC LIMIT 1",
+            [rid], |r| r.get(0),
+        )?;
+        if compose_patch(&mut previous, &patch, uninterrupted && latest == pid) {
             db.execute(
                 "UPDATE revision_patches SET patch=? WHERE id=?",
                 params![serde_json::to_string(&previous).unwrap(), pid],
@@ -486,6 +498,15 @@ fn merge_at(app: &App, sid: &str, user: &User, data: &str, received: i64) -> App
         received,
         updated: t,
     };
+    // Read before choose_unit updates the revision timestamp. Patch IDs alone
+    // cannot detect another editor composing into an older open revision.
+    let latest_revision: Option<String> = tx
+        .query_row(
+            "SELECT id FROM revisions WHERE spec_id=? ORDER BY updated DESC,rowid DESC LIMIT 1",
+            [sid],
+            |r| r.get(0),
+        )
+        .optional()?;
     let unit = if changes.is_empty() {
         None
     } else {
@@ -493,7 +514,12 @@ fn merge_at(app: &App, sid: &str, user: &User, data: &str, received: i64) -> App
     };
     if let Some(rid) = &unit {
         for change in changes {
-            append_patch(&tx, rid, change.patch)?;
+            append_patch(
+                &tx,
+                rid,
+                change.patch,
+                latest_revision.as_ref() == Some(rid),
+            )?;
         }
     }
     let mut attribution = Vec::new();

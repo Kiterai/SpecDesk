@@ -13,22 +13,31 @@ export function unifiedDiffLines(diff: string) {
   const lines = diff.split('\n')
   if (lines.at(-1) === '') lines.pop()
   let inHunk = false
-  return lines.map((text) => {
-    if (text.startsWith('@@')) inHunk = true
+  let oldLine = 0,
+    newLine = 0
+  return lines.flatMap((raw) => {
+    const text = raw.replace(/\r$/, '')
+    if (!inHunk && (text.startsWith('--- ') || text.startsWith('+++ '))) return []
+    const hunk = text.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/)
+    if (hunk) {
+      inHunk = true
+      oldLine = Number(hunk[1])
+      newLine = Number(hunk[2])
+    }
+    const kind = text.startsWith('@@')
+      ? 'hunk'
+      : text.startsWith('+')
+        ? 'added'
+        : text.startsWith('-')
+          ? 'removed'
+          : text.startsWith('\\')
+            ? 'meta'
+            : 'context'
     return {
-      text: text.replace(/\r$/, ''),
-      kind:
-        !inHunk && (text.startsWith('--- ') || text.startsWith('+++ '))
-          ? 'header'
-          : text.startsWith('@@')
-            ? 'hunk'
-            : text.startsWith('+')
-              ? 'added'
-              : text.startsWith('-')
-                ? 'removed'
-                : text.startsWith('\\')
-                  ? 'meta'
-                  : 'context',
+      text,
+      kind,
+      oldLine: inHunk && (kind === 'removed' || kind === 'context') ? oldLine++ : null,
+      newLine: inHunk && (kind === 'added' || kind === 'context') ? newLine++ : null,
     }
   })
 }

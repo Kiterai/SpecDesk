@@ -1032,9 +1032,20 @@ meter {
   overflow-wrap: anywhere;
 }
 .patch-line {
-  display: block;
-  padding: 0 12px;
+  display: grid;
+  grid-template-columns: 5ch 5ch minmax(0, 1fr);
   min-height: 1.7em;
+}
+.patch-number {
+  text-align: right;
+  padding-right: 1ch;
+  color: #647078;
+  border-right: 1px solid #64707826;
+  user-select: none;
+  white-space: nowrap;
+}
+.patch-text {
+  padding: 0 12px;
 }
 .patch-added {
   background: #e8f4e9;
@@ -1043,10 +1054,6 @@ meter {
 .patch-removed {
   background: #fbe9e9;
   color: #943a3a;
-}
-.patch-header {
-  font-weight: 700;
-  background: #f1f3f5;
 }
 .patch-hunk {
   color: #245b92;

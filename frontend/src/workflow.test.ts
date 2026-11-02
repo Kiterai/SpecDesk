@@ -58,13 +58,34 @@ describe('diffとレビュー結果の表示', () => {
       unifiedDiffLines(
         '--- a\n+++ b\n@@ -1 +1 @@\n-old\n+新🙂\n context\n\\ No newline at end of file\n',
       ).map((line) => line.kind),
-    ).toEqual(['header', 'header', 'hunk', 'removed', 'added', 'context', 'meta'])
+    ).toEqual(['hunk', 'removed', 'added', 'context', 'meta'])
     expect(unifiedDiffLines('')).toEqual([])
     expect(unifiedDiffLines('@@ -1 +1 @@\n--- 本文\n+++ 本文\n').map((line) => line.kind)).toEqual([
       'hunk',
       'removed',
       'added',
     ])
+  })
+  it('複数ハンク・追加・削除・改行なしの前後の行番号を計算する', () => {
+    const lines = unifiedDiffLines(
+      '--- a/x\n+++ b/x\n@@ -3,2 +5,2 @@\n-old\n+new\n same\n\\ No newline at end of file\n@@ -20,0 +23,1 @@\n+added\n@@ -30,1 +34,0 @@\n-deleted\n',
+    )
+    expect(lines.map(({ oldLine, newLine }) => [oldLine, newLine])).toEqual([
+      [null, null],
+      [3, null],
+      [null, 5],
+      [4, 6],
+      [null, null],
+      [null, null],
+      [null, 23],
+      [null, null],
+      [30, null],
+    ])
+    expect(unifiedDiffLines('@@ -0,0 +1 @@\r\n+first\r\n')[1]).toMatchObject({
+      oldLine: null,
+      newLine: 1,
+      text: '+first',
+    })
   })
   it('オープンには結果を付けず、不明なクローズ理由を推測しない', () => {
     const base = { id: 'r', implementation_id: 'i', title: 'r', created: 1, created_by: 'u' }

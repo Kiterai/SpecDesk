@@ -382,7 +382,11 @@ async function deleteTarget() {
         <h1>新規開発</h1>
         <form @submit.prevent="createDev">
           <label class="dev-name"
-            >開発名<input v-model="name" required maxlength="100" placeholder="例：v1.0 リリース"
+            >開発名<input
+              v-model="name"
+              required
+              maxlength="100"
+              placeholder="例: バックエンドの開発"
           /></label>
           <div class="section-heading">
             <h2>
@@ -446,7 +450,7 @@ async function deleteTarget() {
                 placeholder="仕様書を検索…"
                 aria-label="仕様書を検索"
               /><button
-                class="square"
+                class="square secondary"
                 :disabled="busy"
                 aria-label="仕様書を追加"
                 @click="
