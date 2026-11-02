@@ -9,6 +9,7 @@ defineProps<{ reviews: ReviewSummary[]; showDevelopment?: boolean; showProject?:
       :key="item.id"
       :to="`/reviews/${item.id}`"
       class="spec-card"
+      :class="{ 'completed-card': item.status === 'closed' }"
     >
       <h3>{{ item.title }}</h3>
       <small v-if="showProject">{{ item.project_name }}</small>

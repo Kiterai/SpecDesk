@@ -9,21 +9,11 @@ const props = defineProps<{
   showDevelopment?: boolean
   showCompleted?: boolean
 }>()
-const active = computed(() => props.implementations.filter((item) => item.status === 'in_progress'))
 const completed = computed(() =>
   props.implementations.filter((item) => item.status === 'completed'),
 )
 </script>
 <template>
-  <section class="workflow-section">
-    <div class="section-heading">
-      <h2>
-        進行中の実装 <span class="count">{{ active.length }}</span>
-      </h2>
-    </div>
-    <ImplementationCards :implementations="active" :show-development="showDevelopment" />
-    <p v-if="!active.length" class="empty compact">進行中の実装はありません。</p>
-  </section>
   <section class="workflow-section">
     <div class="section-heading">
       <h2>

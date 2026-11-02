@@ -6,6 +6,7 @@ import {
   workflowDate,
   implementationTitle,
   workflowStatusClass,
+  activeDevelopmentIds,
 } from './workflow'
 
 describe('レビュー添付ファイル', () => {
@@ -46,5 +47,21 @@ describe('状態ラベルの配色', () => {
   })
   it.each(['completed', 'closed'] as const)('%s は紫の状態にする', (status) => {
     expect(workflowStatusClass(status)).toBe('status-finished')
+  })
+})
+
+describe('進行中の実装がある開発', () => {
+  it('進行中のみを抽出し、完了済み・重複を除く', () => {
+    expect([
+      ...activeDevelopmentIds([
+        { development_id: 'active', status: 'in_progress' },
+        { development_id: 'completed', status: 'completed' },
+        { development_id: 'active', status: 'completed' },
+        { development_id: 'active', status: 'in_progress' },
+      ]),
+    ]).toEqual(['active'])
+  })
+  it('進行中の実装がなければ開発を強調しない', () => {
+    expect(activeDevelopmentIds([]).size).toBe(0)
   })
 })

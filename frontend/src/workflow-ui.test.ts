@@ -3,6 +3,7 @@ import { renderToString } from 'vue/server-renderer'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { describe, expect, it } from 'vitest'
 import WorkflowLists from './components/WorkflowLists.vue'
+import ImplementationCards from './components/ImplementationCards.vue'
 import ReviewCards from './components/ReviewCards.vue'
 import ReviewForm from './components/ReviewForm.vue'
 import implementationSource from './views/Implementation.vue?raw'
@@ -33,7 +34,7 @@ describe('実装とレビューのカード・入力UI', () => {
     expect(reviewSource).toContain(':class="workflowStatusClass(item.status)"')
   })
   it('開発の実装カードは開始日時を見出しにし、固定の説明を表示しない', async () => {
-    const html = await render(WorkflowLists, {
+    const html = await render(ImplementationCards, {
       implementations: [
         {
           id: 'implementation',
@@ -48,7 +49,7 @@ describe('実装とレビューのカード・入力UI', () => {
     expect(html).toContain('2026/10/24 12:34')
     expect(html).not.toContain('仕様書の反映作業')
   })
-  it('進行中と完了の実装を同じカードで表示し、完了日時も保持する', async () => {
+  it('一覧には完了した実装だけをグレーのカードで表示し、完了日時も保持する', async () => {
     const started = new Date(2026, 9, 24, 12, 34).getTime()
     const html = await render(WorkflowLists, {
       implementations: [
@@ -64,13 +65,14 @@ describe('実装とレビューのカード・入力UI', () => {
       reviews: [],
       showCompleted: true,
     })
-    expect(html.match(/class="spec-card implementation-card"/g)).toHaveLength(2)
-    expect(html.match(/class="implementation-card-date"/g)).toHaveLength(2)
-    expect(html).toContain('href="/implementations/active"')
+    expect(html.match(/class="spec-card implementation-card completed-card"/g)).toHaveLength(1)
+    expect(html.match(/class="implementation-card-date"/g)).toHaveLength(1)
+    expect(html).not.toContain('href="/implementations/active"')
     expect(html).toContain('href="/implementations/completed"')
     expect(html).toContain('完了した実装')
     expect(html).toContain('完了 ')
     expect(html).not.toContain('workflow-list')
+    expect(html).not.toContain('進行中の実装')
   })
   it('レビューはリンク付きカードにし、ホームではプロジェクトと開発を表示できる', async () => {
     const html = await render(ReviewCards, {
@@ -90,6 +92,13 @@ describe('実装とレビューのカード・入力UI', () => {
     expect(html).toMatch(/差し戻し\s*<\/button>/)
     expect(html).toContain('markdown-input')
     expect(html).not.toMatch(/<textarea|<select|レビューを送信/)
+  })
+  it('クローズしたレビューだけをグレーのカードにする', async () => {
+    const html = await render(ReviewCards, {
+      reviews: [review, { ...review, id: 'closed', status: 'closed' }],
+    })
+    expect(html.match(/class="spec-card completed-card"/g)).toHaveLength(1)
+    expect(html.match(/class="spec-card"/g)).toHaveLength(1)
   })
   it('新規リクエストはタイトルとMarkdown入力を持つ', async () => {
     const html = await render(ReviewForm, { implementation: 'implementation' })

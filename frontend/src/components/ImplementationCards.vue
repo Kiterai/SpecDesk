@@ -10,6 +10,7 @@ defineProps<{ implementations: ImplementationSummary[]; showDevelopment?: boolea
       :key="item.id"
       :to="`/implementations/${item.id}`"
       class="spec-card implementation-card"
+      :class="{ 'completed-card': item.status === 'completed' }"
     >
       <h3 v-if="showDevelopment">{{ item.development_name }}</h3>
       <h3 v-else class="implementation-card-date">{{ workflowDate(item.started) }}</h3>

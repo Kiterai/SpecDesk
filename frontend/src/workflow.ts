@@ -1,4 +1,14 @@
 import { encodeBytes } from './collaboration-model'
+import type { ImplementationSummary } from './api'
+
+export const activeDevelopmentIds = (
+  implementations: Pick<ImplementationSummary, 'development_id' | 'status'>[],
+) =>
+  new Set(
+    implementations
+      .filter((item) => item.status === 'in_progress')
+      .map((item) => item.development_id),
+  )
 
 export const workflowStatusClass = (status: 'in_progress' | 'completed' | 'open' | 'closed') =>
   status === 'in_progress' || status === 'open' ? 'status-active' : 'status-finished'

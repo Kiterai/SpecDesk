@@ -454,6 +454,29 @@ a:focus-visible {
   border-color: #9cbca7;
   box-shadow: 0 6px 22px #2c513b08;
 }
+.development-card.has-active-implementation {
+  background: #287344;
+  border-color: #287344;
+  color: #fff;
+}
+.development-card.has-active-implementation > small,
+.development-card.has-active-implementation .card-link {
+  color: #fff;
+}
+.development-card.has-active-implementation:hover {
+  border-color: #1b5832;
+}
+.spec-card.completed-card {
+  background: #eceeef;
+  border-color: #d3d8db;
+  color: #465158;
+}
+.spec-card.completed-card > small {
+  color: #5b666d;
+}
+.spec-card.completed-card:hover {
+  border-color: #a9b2b8;
+}
 .project-card {
   min-height: 235px;
   display: flex;
@@ -656,6 +679,21 @@ a:focus-visible {
 }
 .action-bar small {
   display: block;
+}
+.development-apply-bar {
+  flex-wrap: wrap;
+}
+.development-actions {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 12px;
+  max-width: 100%;
+  margin-left: auto;
+}
+.development-actions > * {
+  min-width: 0;
+  text-align: center;
 }
 .modal-backdrop {
   position: fixed;

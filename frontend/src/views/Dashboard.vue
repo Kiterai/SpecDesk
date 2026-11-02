@@ -20,6 +20,7 @@ import Pager from '../components/Pager.vue'
 import ContextMenu from '../components/ContextMenu.vue'
 import WorkflowLists from '../components/WorkflowLists.vue'
 import ReviewCards from '../components/ReviewCards.vue'
+import { activeDevelopmentIds } from '../workflow'
 import { projectBreadcrumbs, usePageBreadcrumbs } from '../navigation'
 const route = useRoute(),
   router = useRouter()
@@ -42,6 +43,9 @@ const specPage = ref(1),
 const isNew = computed(() => route.path.endsWith('/new-development'))
 const activeImplementation = computed(() =>
   development.value?.implementations.find((item) => item.status === 'in_progress'),
+)
+const inProgressDevelopments = computed(() =>
+  activeDevelopmentIds(project.value?.implementations || []),
 )
 const workerName = ref(''),
   workerKey = ref(''),
@@ -493,16 +497,24 @@ async function deleteTarget() {
           </p>
           <Pager v-model="specPage" :count="development?.specs.length ?? filtered.length" />
         </section>
-        <div v-if="development" class="action-bar">
+        <div v-if="development" class="action-bar development-apply-bar">
           <p>
             次回の反映対象 <strong>{{ development.specs.filter(stale).length }}</strong> 件
             <small v-if="activeImplementation"
               >進行中の実装を完了すると、次の反映作業を開始できます。</small
             >
           </p>
-          <button :disabled="busy || !!activeImplementation" @click="modal = 'apply'">
-            仕様書の反映を開始
-          </button>
+          <div class="development-actions">
+            <RouterLink
+              v-if="activeImplementation"
+              class="button secondary"
+              :to="`/implementations/${activeImplementation.id}`"
+              >進行中の実装を確認</RouterLink
+            >
+            <button :disabled="busy || !!activeImplementation" @click="modal = 'apply'">
+              仕様書の反映を開始
+            </button>
+          </div>
         </div>
         <section v-else id="developments" class="developments-section">
           <div class="section-heading">
@@ -522,6 +534,7 @@ async function deleteTarget() {
               :key="d.id"
               :to="`/developments/${d.id}`"
               class="spec-card development-card"
+              :class="{ 'has-active-implementation': inProgressDevelopments.has(d.id) }"
               @contextmenu.prevent.stop="
                 openContext($event, { kind: 'development', id: d.id, name: d.name })
               "
@@ -531,7 +544,10 @@ async function deleteTarget() {
             >
               <h3>{{ d.name }}</h3>
               <small>更新 {{ date(d.updated) }}</small
-              ><span class="card-link">反映状況を確認 <b>→</b></span></RouterLink
+              ><span class="card-link"
+                >{{ inProgressDevelopments.has(d.id) ? '進行中の実装あり' : '反映状況を確認' }}
+                <b>→</b></span
+              ></RouterLink
             >
           </div>
           <p v-if="!project.developments.length" class="empty compact">開発はありません。</p>
