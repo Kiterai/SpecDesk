@@ -1110,6 +1110,7 @@ async fn socket_loop(a: App, h: HeaderMap, sid: String, u: User, socket: WebSock
                 }
             }
             msg = rx.recv() => {
+                if current(&a, &h).is_err() || spec_project(&a.db(), &sid, &u).is_err() { break; }
                 match msg {
                     Ok(value) => {
                         if out.send(Message::Text(value.to_string().into())).await.is_err() { break; }
