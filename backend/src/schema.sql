@@ -12,3 +12,4 @@ CREATE TABLE IF NOT EXISTS development_specs (development_id TEXT NOT NULL REFER
 CREATE TABLE IF NOT EXISTS assets (id TEXT PRIMARY KEY, spec_id TEXT NOT NULL REFERENCES specs(id) ON DELETE CASCADE, name TEXT NOT NULL, bytes BLOB NOT NULL);
 CREATE INDEX IF NOT EXISTS specs_project ON specs(project_id,updated DESC);
 CREATE INDEX IF NOT EXISTS revisions_spec ON revisions(spec_id,updated DESC);
+CREATE INDEX IF NOT EXISTS development_specs_spec ON development_specs(spec_id);

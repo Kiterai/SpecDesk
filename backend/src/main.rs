@@ -32,6 +32,9 @@ use std::{
 use tokio::sync::broadcast;
 use tower_http::services::{ServeDir, ServeFile};
 
+mod operations;
+use operations::*;
+
 const SESSION_SECONDS: i64 = 60 * 60 * 24 * 7;
 const INVITE_SECONDS: i64 = 60 * 60 * 48;
 const VERIFY_SECONDS: i64 = 60 * 15;
@@ -200,7 +203,7 @@ fn spec_project(db: &Connection, s: &str, u: &User) -> AppResult<String> {
             r.get::<_, String>(0)
         })
         .optional()?
-        .ok_or(bad("仕様書がありません"))?;
+        .ok_or(AppError(StatusCode::NOT_FOUND, "仕様書がありません".into()))?;
     member(db, &p, u)?;
     Ok(p)
 }
@@ -714,7 +717,7 @@ async fn spec(
     spec_project(&db, &sid, &u)?;
     let mut specs = list(
         &db,
-        "SELECT id,project_id,title,body,updated FROM specs WHERE id=?",
+        "SELECT s.id,s.project_id,s.title,s.body,s.updated,p.name AS project_name FROM specs s JOIN projects p ON p.id=s.project_id WHERE s.id=?",
         &[&sid],
     )?;
     let assets = list(
@@ -736,23 +739,12 @@ async fn spec_title(
     let mut db = a.db();
     spec_project(&db, &sid, &u)?;
     let tx = db.transaction()?;
-    let (old, body, updated) = tx.query_row(
-        "SELECT title,body,updated FROM specs WHERE id=?",
-        [&sid],
-        |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, i64>(2)?,
-            ))
-        },
-    )?;
+    let (old, body) = tx.query_row("SELECT title,body FROM specs WHERE id=?", [&sid], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+    })?;
     if title != old {
-        let t = next_spec_timestamp(&tx, &sid, updated)?;
-        tx.execute(
-            "UPDATE specs SET title=?,updated=? WHERE id=?",
-            params![title, t, sid],
-        )?;
+        let t = now();
+        tx.execute("UPDATE specs SET title=? WHERE id=?", params![title, sid])?;
         tx.execute(
             "INSERT INTO revisions VALUES(?,?,?,?,?,?,?,?)",
             params![id(), sid, u.id, u.name, title, body, body, t],
@@ -1192,12 +1184,22 @@ async fn main() {
         .route("/projects/{id}/presence", get(presence))
         .route("/projects/{id}/specs", post(spec_create))
         .route("/projects/{id}/developments", post(dev_create))
-        .route("/specs/{id}", get(spec).put(spec_title))
+        .route("/specs/{id}", get(spec).put(spec_title).delete(spec_delete))
+        .route("/specs/{id}/references", get(spec_references))
         .route("/specs/{id}/history", get(history))
         .route("/specs/{id}/assets", post(upload))
         .route("/specs/{id}/ws", get(ws))
         .route("/assets/{id}", get(asset).delete(asset_delete))
-        .route("/developments/{id}", get(development))
+        .route(
+            "/developments/{id}",
+            get(development)
+                .put(development_rename)
+                .delete(development_delete),
+        )
+        .route(
+            "/developments/{id}/specs/{sid}",
+            axum::routing::delete(development_remove_spec),
+        )
         .route("/developments/{id}/specs", post(dev_add))
         .route("/developments/{id}/apply", post(dev_apply))
         .fallback(|| async {
