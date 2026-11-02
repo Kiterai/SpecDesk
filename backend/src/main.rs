@@ -36,6 +36,7 @@ mod operations;
 use operations::*;
 mod collaboration;
 use collaboration::merge;
+mod workflow;
 
 const SESSION_SECONDS: i64 = 60 * 60 * 24 * 7;
 const INVITE_SECONDS: i64 = 60 * 60 * 48;
@@ -656,9 +657,13 @@ async fn project(
         "SELECT u.id,u.name,u.email FROM users u JOIN members m ON m.user_id=u.id WHERE m.project_id=? ORDER BY u.name",
         &[&pid],
     )?;
-    Ok(Json(
-        json!({"id":pid,"name":name,"specs":specs,"developments":developments,"members":members}),
-    ))
+    let mut result = workflow::overview(&db, &pid, None)?;
+    result["id"] = json!(pid);
+    result["name"] = json!(name);
+    result["specs"] = json!(specs);
+    result["developments"] = json!(developments);
+    result["members"] = json!(members);
+    Ok(Json(result))
 }
 async fn users(State(a): State<App>, h: HeaderMap) -> AppResult<Json<Value>> {
     current(&a, &h)?;
@@ -883,8 +888,12 @@ async fn development(
 ) -> AppResult<Json<Value>> {
     let u = current(&a, &h)?;
     let db = a.db();
-    dev_project(&db, &did, &u)?;
+    let pid = dev_project(&db, &did, &u)?;
     let mut devs = list(&db, "SELECT * FROM developments WHERE id=?", &[&did])?;
+    let overview = workflow::overview(&db, &pid, Some(&did))?;
+    devs[0]["implementations"] = overview["implementations"].clone();
+    devs[0]["reviews"] = overview["reviews"].clone();
+    devs[0]["workers"] = json!(workflow::worker_list(&db, &did)?);
     devs[0]["specs"] = json!(list(
         &db,
         "SELECT s.id,s.title,s.updated,ds.applied FROM specs s JOIN development_specs ds ON ds.spec_id=s.id WHERE ds.development_id=? ORDER BY s.updated DESC,s.id",
@@ -915,22 +924,7 @@ async fn dev_apply(
     h: HeaderMap,
     Path(did): Path<String>,
 ) -> AppResult<Json<Value>> {
-    let u = current(&a, &h)?;
-    let mut db = a.db();
-    dev_project(&db, &did, &u)?;
-    let tx = db.transaction()?;
-    let latest: Option<i64> = tx.query_row("SELECT max(s.updated) FROM specs s JOIN development_specs ds ON ds.spec_id=s.id WHERE ds.development_id=?",[&did],|row|row.get(0))?;
-    let applied = now().max(latest.unwrap_or(0));
-    tx.execute(
-        "UPDATE development_specs SET applied=? WHERE development_id=?",
-        params![applied, did],
-    )?;
-    tx.execute(
-        "UPDATE developments SET updated=? WHERE id=?",
-        params![applied, did],
-    )?;
-    tx.commit()?;
-    Ok(Json(json!({"ok":true})))
+    workflow::start(State(a), h, Path(did)).await
 }
 async fn invite(
     State(a): State<App>,
@@ -1180,6 +1174,30 @@ async fn main() {
         )
         .route("/developments/{id}/specs", post(dev_add))
         .route("/developments/{id}/apply", post(dev_apply))
+        .route("/developments/{id}/workers", post(workflow::worker_create))
+        .route(
+            "/developments/{id}/workers/{wid}",
+            axum::routing::delete(workflow::worker_revoke),
+        )
+        .route("/worker/development", get(workflow::worker_development))
+        .route("/worker/specs/{id}", get(workflow::worker_spec))
+        .route("/worker/assets/{id}", get(workflow::worker_asset))
+        .route("/implementations/{id}", get(workflow::implementation))
+        .route("/implementations/{id}/complete", post(workflow::complete))
+        .route(
+            "/implementations/{id}/reviews",
+            post(workflow::review_create).layer(DefaultBodyLimit::max(workflow::REVIEW_BODY_LIMIT)),
+        )
+        .route(
+            "/implementations/{id}/assets/{aid}",
+            get(workflow::implementation_asset),
+        )
+        .route("/reviews/{id}", get(workflow::review))
+        .route(
+            "/reviews/{id}/comments",
+            post(workflow::review_answer).layer(DefaultBodyLimit::max(workflow::REVIEW_BODY_LIMIT)),
+        )
+        .route("/review-files/{id}", get(workflow::review_file))
         .fallback(|| async {
             (
                 StatusCode::NOT_FOUND,

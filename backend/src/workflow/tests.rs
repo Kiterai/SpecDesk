@@ -1,0 +1,579 @@
+use super::*;
+
+struct Fixture {
+    app: App,
+    member: HeaderMap,
+    outsider: HeaderMap,
+}
+fn fixture() -> Fixture {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch(include_str!("../schema.sql")).unwrap();
+    for uid in ["member", "outsider"] {
+        db.execute(
+            "INSERT INTO users(id,name,email,password) VALUES(?,?,?,?)",
+            params![uid, uid, format!("{uid}@example.test"), "hash"],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO sessions VALUES(?,?,?)",
+            params![digest(uid), uid, now() + 100_000],
+        )
+        .unwrap();
+    }
+    db.execute("INSERT INTO projects VALUES('p','プロジェクト')", [])
+        .unwrap();
+    db.execute("INSERT INTO members VALUES('p','member')", [])
+        .unwrap();
+    let snapshot = LoroDoc::new().export(ExportMode::Snapshot).unwrap();
+    for (did, sid) in [("d", "s"), ("other", "other-spec")] {
+        db.execute(
+            "INSERT INTO developments VALUES(?,'p',?,1)",
+            params![did, did],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO specs VALUES(?,'p',?,'開始時の本文',?,1)",
+            params![sid, sid, snapshot],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO development_specs VALUES(?,?,NULL)",
+            params![did, sid],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO assets VALUES(?,?,?,?)",
+            params![format!("asset-{sid}"), sid, "test.png", b"png".as_slice()],
+        )
+        .unwrap();
+    }
+    let headers = |token: &str| {
+        let mut h = HeaderMap::new();
+        h.insert(header::COOKIE, format!("session={token}").parse().unwrap());
+        h
+    };
+    Fixture {
+        app: App {
+            db: Arc::new(Mutex::new(db)),
+            rooms: Default::default(),
+            presence: Default::default(),
+            cursors: Default::default(),
+            rates: Default::default(),
+        },
+        member: headers("member"),
+        outsider: headers("outsider"),
+    }
+}
+async fn begin(f: &Fixture) -> String {
+    start(State(f.app.clone()), f.member.clone(), Path("d".into()))
+        .await
+        .unwrap()
+        .0["id"]
+        .as_str()
+        .unwrap()
+        .into()
+}
+async fn register(f: &Fixture) -> (String, HeaderMap) {
+    let value = worker_create(
+        State(f.app.clone()),
+        f.member.clone(),
+        Path("d".into()),
+        Json(json!({"name":"AI worker"})),
+    )
+    .await
+    .unwrap()
+    .0;
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::AUTHORIZATION,
+        format!("Bearer {}", value["api_key"].as_str().unwrap())
+            .parse()
+            .unwrap(),
+    );
+    (value["id"].as_str().unwrap().into(), headers)
+}
+async fn request(f: &Fixture, iid: &str, headers: &HeaderMap) -> String {
+    review_create(State(f.app.clone()),headers.clone(),Path(iid.into()),Json(json!({"title":"確認依頼","body":"# 確認","attachments":[{"name":"資料.txt","data":STANDARD.encode("添付")}]}))).await.unwrap().0["id"].as_str().unwrap().into()
+}
+
+#[tokio::test]
+async fn applying_starts_once_and_freezes_specs_and_assets() {
+    let f = fixture();
+    let iid = begin(&f).await;
+    assert_eq!(
+        start(State(f.app.clone()), f.member.clone(), Path("d".into()))
+            .await
+            .unwrap_err()
+            .0,
+        StatusCode::CONFLICT
+    );
+    f.app
+        .db()
+        .execute("UPDATE specs SET body='新しい本文' WHERE id='s'", [])
+        .unwrap();
+    f.app
+        .db()
+        .execute("DELETE FROM assets WHERE spec_id='s'", [])
+        .unwrap();
+    let row = implementation(State(f.app.clone()), f.member.clone(), Path(iid.clone()))
+        .await
+        .unwrap()
+        .0;
+    assert_eq!(row["status"], "in_progress");
+    assert_eq!(row["specs"][0]["body"], "開始時の本文");
+    assert_eq!(row["assets"].as_array().unwrap().len(), 1);
+    implementation_asset(
+        State(f.app.clone()),
+        f.member.clone(),
+        Path((iid, "asset-s".into())),
+    )
+    .await
+    .unwrap();
+}
+#[tokio::test]
+async fn completing_does_not_mark_later_edits_as_started_and_closes_requests() {
+    let f = fixture();
+    let iid = begin(&f).await;
+    let applied: i64 = f
+        .app
+        .db()
+        .query_row(
+            "SELECT applied FROM development_specs WHERE development_id='d'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let rid = request(&f, &iid, &f.member).await;
+    f.app
+        .db()
+        .execute("UPDATE specs SET updated=? WHERE id='s'", [applied + 1])
+        .unwrap();
+    let _ = complete(State(f.app.clone()), f.member.clone(), Path(iid.clone()))
+        .await
+        .unwrap();
+    let unchanged: i64 = f
+        .app
+        .db()
+        .query_row(
+            "SELECT applied FROM development_specs WHERE development_id='d'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(unchanged, applied);
+    assert_eq!(
+        review(State(f.app.clone()), f.member.clone(), Path(rid))
+            .await
+            .unwrap()
+            .0["status"],
+        "closed"
+    );
+    assert_eq!(
+        complete(State(f.app.clone()), f.member.clone(), Path(iid.clone()))
+            .await
+            .unwrap_err()
+            .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        review_create(
+            State(f.app.clone()),
+            f.member.clone(),
+            Path(iid),
+            Json(json!({"title":"x","body":""}))
+        )
+        .await
+        .unwrap_err()
+        .0,
+        StatusCode::CONFLICT
+    );
+    begin(&f).await;
+}
+#[tokio::test]
+async fn workers_are_scoped_revocable_and_keys_are_not_listed_or_stored_raw() {
+    let f = fixture();
+    let (wid, headers) = register(&f).await;
+    let key = headers[header::AUTHORIZATION]
+        .to_str()
+        .unwrap()
+        .strip_prefix("Bearer ")
+        .unwrap();
+    let hash: String = f
+        .app
+        .db()
+        .query_row("SELECT key_hash FROM workers WHERE id=?", [&wid], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_ne!(hash, key);
+    assert!(
+        !serde_json::to_string(&worker_list(&f.app.db(), "d").unwrap())
+            .unwrap()
+            .contains("key")
+    );
+    assert_eq!(
+        worker_development(State(f.app.clone()), headers.clone())
+            .await
+            .unwrap()
+            .0["specs"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let _ = worker_spec(State(f.app.clone()), headers.clone(), Path("s".into()))
+        .await
+        .unwrap();
+    assert_eq!(
+        worker_spec(
+            State(f.app.clone()),
+            headers.clone(),
+            Path("other-spec".into())
+        )
+        .await
+        .unwrap_err()
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        worker_asset(
+            State(f.app.clone()),
+            headers.clone(),
+            Path("asset-other-spec".into())
+        )
+        .await
+        .unwrap_err()
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    let _ = worker_revoke(
+        State(f.app.clone()),
+        f.member.clone(),
+        Path(("d".into(), wid)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        worker_development(State(f.app.clone()), headers)
+            .await
+            .unwrap_err()
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+}
+#[tokio::test]
+async fn workers_can_request_and_complete_but_cannot_answer_or_cross_developments() {
+    let f = fixture();
+    let (_, headers) = register(&f).await;
+    let iid = begin(&f).await;
+    let other = start(State(f.app.clone()), f.member.clone(), Path("other".into()))
+        .await
+        .unwrap()
+        .0["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        complete(State(f.app.clone()), headers.clone(), Path(other))
+            .await
+            .unwrap_err()
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    let rid = request(&f, &iid, &headers).await;
+    assert_eq!(
+        review_answer(
+            State(f.app.clone()),
+            headers.clone(),
+            Path(rid),
+            Json(json!({"body":"OK","decision":"approved"}))
+        )
+        .await
+        .unwrap_err()
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    let _ = complete(State(f.app.clone()), headers, Path(iid))
+        .await
+        .unwrap();
+}
+#[tokio::test]
+async fn approval_and_changes_requested_close_only_the_request_and_keep_implementation_running() {
+    let f = fixture();
+    let iid = begin(&f).await;
+    for decision in ["approved", "changes_requested"] {
+        let rid = request(&f, &iid, &f.member).await;
+        let _ = review_answer(State(f.app.clone()),f.member.clone(),Path(rid.clone()),Json(json!({"body":"回答","decision":decision,"attachments":[{"name":"回答.txt","data":"YWJj"}]}))).await.unwrap();
+        let row = review(State(f.app.clone()), f.member.clone(), Path(rid.clone()))
+            .await
+            .unwrap()
+            .0;
+        assert_eq!(row["status"], "closed");
+        assert_eq!(row["implementation_status"], "in_progress");
+        assert_eq!(row["comments"][0]["decision"], decision);
+        assert_eq!(row["attachments"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            review_answer(
+                State(f.app.clone()),
+                f.member.clone(),
+                Path(rid),
+                Json(json!({"body":"再回答","decision":decision}))
+            )
+            .await
+            .unwrap_err()
+            .0,
+            StatusCode::CONFLICT
+        );
+    }
+}
+#[tokio::test]
+async fn invalid_reviews_and_outsiders_cannot_change_workflow() {
+    let f = fixture();
+    let iid = begin(&f).await;
+    assert_eq!(
+        start(State(f.app.clone()), f.outsider.clone(), Path("d".into()))
+            .await
+            .unwrap_err()
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        complete(State(f.app.clone()), f.outsider.clone(), Path(iid.clone()))
+            .await
+            .unwrap_err()
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        worker_create(
+            State(f.app.clone()),
+            f.outsider.clone(),
+            Path("d".into()),
+            Json(json!({"name":"x"}))
+        )
+        .await
+        .unwrap_err()
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    let invalid = json!({"title":"x","body":"x","attachments":[{"name":"x","data":"invalid!"}]});
+    assert_eq!(
+        review_create(
+            State(f.app.clone()),
+            f.member.clone(),
+            Path(iid.clone()),
+            Json(invalid)
+        )
+        .await
+        .unwrap_err()
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    let rid = request(&f, &iid, &f.member).await;
+    assert_eq!(
+        review_answer(
+            State(f.app.clone()),
+            f.outsider.clone(),
+            Path(rid.clone()),
+            Json(json!({"body":"x","decision":"approved"}))
+        )
+        .await
+        .unwrap_err()
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        review_answer(
+            State(f.app.clone()),
+            f.member.clone(),
+            Path(rid.clone()),
+            Json(json!({"body":"x","decision":"invalid"}))
+        )
+        .await
+        .unwrap_err()
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        review(State(f.app.clone()), f.member.clone(), Path(rid))
+            .await
+            .unwrap()
+            .0["status"],
+        "open"
+    );
+    let mut invalid_key = f.member.clone();
+    invalid_key.insert(header::AUTHORIZATION, "Bearer invalid".parse().unwrap());
+    assert_eq!(
+        complete(State(f.app.clone()), invalid_key, Path(iid))
+            .await
+            .unwrap_err()
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+}
+#[tokio::test]
+async fn overview_filters_active_reviews_and_deletion_cascades_without_deleting_specs() {
+    let f = fixture();
+    let iid = begin(&f).await;
+    let rid = request(&f, &iid, &f.member).await;
+    let _ = review_answer(State(f.app.clone()),f.member.clone(),Path(rid),Json(json!({"body":"承認","decision":"approved","attachments":[{"name":"answer.txt","data":"YWJj"}]}))).await.unwrap();
+    request(&f, &iid, &f.member).await;
+    register(&f).await;
+    let summary = overview(&f.app.db(), "p", Some("d")).unwrap();
+    assert_eq!(summary["implementations"][0]["development_name"], "d");
+    assert_eq!(summary["reviews"].as_array().unwrap().len(), 1);
+    f.app
+        .db()
+        .execute("DELETE FROM developments WHERE id='d'", [])
+        .unwrap();
+    for table in [
+        "implementations",
+        "implementation_specs",
+        "implementation_assets",
+        "workers",
+        "review_requests",
+        "review_comments",
+        "review_files",
+    ] {
+        let count: i64 = f
+            .app
+            .db()
+            .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 0, "{table}");
+    }
+    let count: i64 = f
+        .app
+        .db()
+        .query_row("SELECT count(*) FROM specs", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 2);
+}
+
+#[tokio::test]
+async fn review_files_require_membership_or_a_worker_from_the_same_development() {
+    let f = fixture();
+    let iid = begin(&f).await;
+    let rid = request(&f, &iid, &f.member).await;
+    let row = review(State(f.app.clone()), f.member.clone(), Path(rid.clone()))
+        .await
+        .unwrap()
+        .0;
+    let fid = row["attachments"][0]["id"].as_str().unwrap().to_string();
+    assert_eq!(
+        review_file(State(f.app.clone()), f.outsider.clone(), Path(fid.clone()))
+            .await
+            .unwrap_err()
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    let (_, headers) = register(&f).await;
+    let response = review_file(State(f.app.clone()), headers, Path(fid.clone()))
+        .await
+        .unwrap();
+    assert_eq!(
+        response.headers()[header::CONTENT_TYPE],
+        "application/octet-stream"
+    );
+    assert!(
+        response.headers()[header::CONTENT_DISPOSITION]
+            .to_str()
+            .unwrap()
+            .starts_with("attachment;")
+    );
+    let other = worker_create(
+        State(f.app.clone()),
+        f.member.clone(),
+        Path("other".into()),
+        Json(json!({"name":"別ワーカー"})),
+    )
+    .await
+    .unwrap()
+    .0;
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::AUTHORIZATION,
+        format!("Bearer {}", other["api_key"].as_str().unwrap())
+            .parse()
+            .unwrap(),
+    );
+    assert_eq!(
+        review(State(f.app.clone()), headers.clone(), Path(rid))
+            .await
+            .unwrap_err()
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        review_file(State(f.app.clone()), headers, Path(fid))
+            .await
+            .unwrap_err()
+            .0,
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[test]
+fn attachment_limits_and_malformed_payloads_are_rejected() {
+    assert!(files(&json!({"attachments":{}})).is_err());
+    assert!(
+        files(&json!({"attachments":vec![json!({"name":"x","data":""});MAX_REVIEW_FILES+1]}))
+            .is_err()
+    );
+    assert!(files(&json!({"attachments":[{"name":"x","data":STANDARD.encode(vec![0;MAX_REVIEW_BYTES+1])}]})).is_err());
+    assert!(markdown_body(&json!({"body":"a".repeat(MAX_TEXT+1)})).is_err());
+}
+
+#[tokio::test]
+async fn additive_schema_is_idempotent_and_keeps_legacy_application_times() {
+    let f = fixture();
+    f.app
+        .db()
+        .execute(
+            "UPDATE development_specs SET applied=42 WHERE development_id='d'",
+            [],
+        )
+        .unwrap();
+    f.app
+        .db()
+        .execute_batch(include_str!("../schema.sql"))
+        .unwrap();
+    let legacy: i64 = f
+        .app
+        .db()
+        .query_row(
+            "SELECT applied FROM development_specs WHERE development_id='d'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(legacy, 42);
+    assert!(
+        overview(&f.app.db(), "p", Some("d")).unwrap()["implementations"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let iid = begin(&f).await;
+    f.app
+        .db()
+        .execute_batch(include_str!("../schema.sql"))
+        .unwrap();
+    assert_eq!(
+        implementation(State(f.app.clone()), f.member.clone(), Path(iid))
+            .await
+            .unwrap()
+            .0["status"],
+        "in_progress"
+    );
+    let other: Option<i64> = f
+        .app
+        .db()
+        .query_row(
+            "SELECT applied FROM development_specs WHERE development_id='other'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(other, None);
+}
