@@ -1220,12 +1220,31 @@ meter {
   justify-content: flex-start;
   white-space: nowrap;
 }
+.modal.history-modal {
+  display: flex;
+  flex-direction: column;
+  height: min(760px, 90vh);
+  height: min(760px, 90dvh);
+  overflow: hidden;
+}
+.history-modal > header {
+  flex-shrink: 0;
+}
 .history-layout {
   display: grid;
   grid-template-columns: 280px minmax(0, 1fr);
-  min-height: 360px;
-  max-height: 65vh;
-  overflow: auto;
+  grid-template-rows: minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+.history-list,
+.history-diff {
+  min-height: 0;
+  min-width: 0;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
 }
 .history-list {
   border-right: 1px solid var(--border);
@@ -1447,9 +1466,9 @@ meter {
   }
   .history-layout {
     grid-template-columns: 1fr;
+    grid-template-rows: minmax(0, 2fr) minmax(0, 3fr);
   }
   .history-list {
-    max-height: 190px;
     border: 0;
     border-bottom: 1px solid var(--border);
   }

@@ -260,6 +260,53 @@ try {
       ? response.json()
       : response
   }
+  let rpcId = 0
+  async function mcp(method, params = {}, expected = 200, notification = false) {
+    const message = { jsonrpc: '2.0', ...(!notification ? { id: ++rpcId } : {}), method, params }
+    const response = await fetch(`${base}/api/mcp`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${registration.api_key}`,
+        Origin: base,
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+        'MCP-Protocol-Version': '2025-11-25',
+      },
+      body: JSON.stringify(message),
+      signal: AbortSignal.timeout(timeout),
+    })
+    assert.equal(response.status, expected, `MCP ${method}: ${await response.clone().text()}`)
+    if (notification) {
+      assert.equal(await response.text(), '')
+      return
+    }
+    const result = await response.json()
+    if (expected === 200) assert.equal(result.id, message.id)
+    return result
+  }
+  async function tool(name, args = {}) {
+    const response = await mcp('tools/call', { name, arguments: args })
+    assert.equal(response.error, undefined)
+    assert.equal(response.result.isError, false, JSON.stringify(response.result))
+    return response.result
+  }
+  const initialized = await mcp('initialize', {
+    protocolVersion: '2025-11-25',
+    capabilities: {},
+    clientInfo: { name: 'SpecDesk smoke', version: '1' },
+  })
+  assert.equal(initialized.result.protocolVersion, '2025-11-25')
+  await mcp('notifications/initialized', {}, 202, true)
+  assert.equal((await mcp('tools/list')).result.tools.length, 10)
+  assert.equal((await tool('get_development')).structuredContent.id, dev.id)
+  const initialDiff = await worker(`/implementations/${implementation.id}/diff`)
+  assert.equal(initialDiff.initial, true)
+  assert.equal(initialDiff.specs[0].change, 'added')
+  assert.equal(
+    (await tool('get_implementation_diff', { implementation_id: implementation.id }))
+      .structuredContent.specs[0].current.body,
+    '# 仕様書\n共同編集 🙂\n',
+  )
   assert.equal((await worker('/worker/development')).id, dev.id)
   assert.equal(
     (await worker(`/worker/specs/${spec.id}`)).body,
@@ -267,6 +314,13 @@ try {
   )
   const unrelated = await admin(`/projects/${project.id}/specs`, 'POST')
   await worker(`/worker/specs/${unrelated.id}`, 'GET', undefined, 403)
+  const denied = await mcp('tools/call', { name: 'get_spec', arguments: { spec_id: unrelated.id } })
+  assert.equal(denied.result.isError, true)
+  assert.equal(denied.result.structuredContent.status, 403)
+  const getMcp = await fetch(`${base}/api/mcp`, {
+    headers: { Authorization: `Bearer ${registration.api_key}` },
+  })
+  assert.equal(getMcp.status, 405)
   const details = await admin(`/developments/${dev.id}`)
   assert.equal(details.workers[0].api_key, undefined)
   assert.equal(details.workers[0].key_hash, undefined)
@@ -298,6 +352,12 @@ try {
   assert.ok(!(await admin('/reviews')).some((r) => r.id === request.id))
   assert.equal(review.comments[0].decision, 'changes_requested')
   assert.equal(review.attachments.length, 2)
+  assert.equal(
+    (await tool('get_review', { review_id: request.id })).structuredContent.comments[0].decision,
+    'changes_requested',
+  )
+  const mcpAttachment = await tool('get_review_attachment', { file_id: review.attachments[0].id })
+  assert.equal(Buffer.from(mcpAttachment.content[0].resource.blob, 'base64').toString(), '添付資料')
   assert.equal((await admin(`/implementations/${implementation.id}`)).status, 'in_progress')
   const approved = await admin(`/implementations/${implementation.id}/reviews`, 'POST', {
     title: '再レビュー',
@@ -311,6 +371,15 @@ try {
     title: '追加確認',
     body: '',
   })
+  const mcpRequest = await tool('create_review_request', {
+    implementation_id: implementation.id,
+    title: 'MCPからのレビュー',
+    body: '# 確認事項',
+  })
+  assert.equal(
+    (await worker(`/reviews/${mcpRequest.structuredContent.id}`)).created_by,
+    '検証ワーカー',
+  )
   // The route must allow the JSON/Base64 overhead as well as the decoded limits.
   await worker(`/implementations/${implementation.id}/reviews`, 'POST', {
     title: '本文と添付の上限確認',
@@ -322,9 +391,24 @@ try {
   assert.equal((await admin(`/reviews/${waiting.id}`)).status, 'closed')
   assert.equal((await admin(`/developments/${dev.id}`)).specs[0].applied, beforeComplete)
   const next = await admin(`/developments/${dev.id}/apply`, 'POST')
-  await admin(`/implementations/${next.id}/complete`, 'POST')
+  const nextDiff = await worker(`/implementations/${next.id}/diff`)
+  assert.equal(nextDiff.previous_implementation_id, implementation.id)
+  assert.equal(nextDiff.specs[0].change, 'modified')
+  assert.ok(
+    nextDiff.specs[0].unified_diff.includes('+A') && nextDiff.specs[0].unified_diff.includes('+B'),
+  )
+  assert.deepEqual(
+    (await tool('get_implementation_diff', { implementation_id: next.id })).structuredContent,
+    nextDiff,
+  )
+  const nextAsset = await admin(`/specs/${spec.id}/assets`, 'POST', form)
+  const imageImplementation = await tool('get_spec_image', { asset_id: nextAsset.id })
+  assert.equal(imageImplementation.content[0].type, 'image')
+  await admin(`/assets/${nextAsset.id}`, 'DELETE')
+  await tool('complete_implementation', { implementation_id: next.id })
   await admin(`/developments/${dev.id}/workers/${registration.id}`, 'DELETE')
   await worker('/worker/development', 'GET', undefined, 401)
+  await mcp('ping', {}, 401)
   await admin(`/specs/${unrelated.id}`, 'DELETE')
   if (!skipMail) {
     const invitedEmail = `member-${suffix}@example.test`
@@ -403,7 +487,7 @@ try {
   await first.wait(first.isClosed)
   await second.wait(second.isClosed)
   console.log(
-    'PASS: 認証・Origin・共同編集（同時変更含む）・永続化・履歴集約・文字作者情報・カーソル共有・実装開始/完了・開始時仕様の保持・ワーカー認証/失効・レビュー/添付・ホームの待機レビュー・画像・改名と日時維持・参照元表示・参照解除・削除・管理者保護・SPA配信',
+    'PASS: 認証・Origin・共同編集（同時変更含む）・永続化・履歴集約・文字作者情報・カーソル共有・実装開始/完了・開始時仕様の保持・反映間diff・HTTP MCP・ワーカー認証/失効・レビュー/添付・ホームの待機レビュー・画像・改名と日時維持・参照元表示・参照解除・削除・管理者保護・SPA配信',
   )
   console.log(
     skipMail

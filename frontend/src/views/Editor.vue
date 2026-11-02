@@ -512,9 +512,14 @@ async function openHistory() {
   >
     <button class="ghost" @click="openImagePicker">＋ 画像を追加</button>
   </div>
-  <Modal v-if="historyOpen" title="編集履歴" wide @close="historyOpen = false"
+  <Modal
+    v-if="historyOpen"
+    title="編集履歴"
+    wide
+    panel-class="history-modal"
+    @close="historyOpen = false"
     ><div class="history-layout">
-      <nav class="history-list">
+      <nav class="history-list" aria-label="変更履歴一覧" tabindex="0">
         <button
           v-for="r in revisions"
           :key="r.id"
@@ -531,7 +536,7 @@ async function openHistory() {
         </button>
         <p v-if="!revisions.length" class="muted">まだ編集履歴がありません。</p>
       </nav>
-      <div class="history-diff">
+      <div class="history-diff" role="region" aria-label="変更diff" tabindex="0">
         <h3 v-if="selected">{{ selected.title }}</h3>
         <pre
           v-for="(change, index) in changes"

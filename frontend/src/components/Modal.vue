@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount, ref } from 'vue'
-defineProps<{ title: string; wide?: boolean }>()
+defineProps<{ title: string; wide?: boolean; panelClass?: string }>()
 const emit = defineEmits<{ close: [] }>()
 const panel = ref<HTMLElement>()
 const previous = document.activeElement as HTMLElement | null
@@ -39,7 +39,7 @@ onBeforeUnmount(() => {
       <section
         ref="panel"
         class="modal"
-        :class="{ wide }"
+        :class="[{ wide }, panelClass]"
         role="dialog"
         aria-modal="true"
         aria-labelledby="modal-title"

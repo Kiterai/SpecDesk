@@ -656,6 +656,7 @@ async function deleteTarget() {
       Authorization: Bearer &lt;APIキー&gt; を付けて GET /api/worker/development
       にアクセスできます。
     </p>
+    <p>HTTP MCPの接続先は /api/mcp です。同じAPIキーをBearer認証に指定してください。</p>
     <button class="full" @click="((workerKey = ''), (modal = ''))">閉じる</button></Modal
   >
   <Modal
