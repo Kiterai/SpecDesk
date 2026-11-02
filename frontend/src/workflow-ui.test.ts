@@ -1,0 +1,77 @@
+import { createSSRApp, type Component } from 'vue'
+import { renderToString } from 'vue/server-renderer'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import { describe, expect, it } from 'vitest'
+import WorkflowLists from './components/WorkflowLists.vue'
+import ReviewCards from './components/ReviewCards.vue'
+import ReviewForm from './components/ReviewForm.vue'
+import implementationSource from './views/Implementation.vue?raw'
+import reviewSource from './views/Review.vue?raw'
+
+async function render(component: Component, props: Record<string, unknown>) {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/:pathMatch(.*)*', component: { render: () => null } }],
+  })
+  await router.push('/')
+  return renderToString(createSSRApp(component, props).use(router))
+}
+const review = {
+  id: 'review',
+  implementation_id: 'implementation',
+  title: '確認依頼',
+  status: 'open',
+  created: 1,
+  created_by: '発行者',
+  project_name: 'プロジェクトA',
+  development_name: '開発A',
+}
+
+describe('実装とレビューのカード・入力UI', () => {
+  it('実装画面とレビュー画面は同じ状態別の配色を使う', () => {
+    expect(implementationSource).toContain(':class="workflowStatusClass(item.status)"')
+    expect(reviewSource).toContain(':class="workflowStatusClass(item.status)"')
+  })
+  it('開発の実装カードは開始日時を見出しにし、固定の説明を表示しない', async () => {
+    const html = await render(WorkflowLists, {
+      implementations: [
+        {
+          id: 'implementation',
+          status: 'in_progress',
+          started: new Date(2026, 9, 24, 12, 34).getTime(),
+          started_by: '担当者',
+        },
+      ],
+      reviews: [],
+    })
+    expect(html).toContain('implementation-card-date')
+    expect(html).toContain('2026/10/24 12:34')
+    expect(html).not.toContain('仕様書の反映作業')
+  })
+  it('レビューはリンク付きカードにし、ホームではプロジェクトと開発を表示できる', async () => {
+    const html = await render(ReviewCards, {
+      reviews: [review],
+      showProject: true,
+      showDevelopment: true,
+    })
+    expect(html).toContain('class="spec-card"')
+    expect(html).toContain('href="/reviews/review"')
+    for (const value of ['確認依頼', '発行者', 'プロジェクトA', '開発A'])
+      expect(html).toContain(value)
+  })
+  it('コメントの回答は承認・差し戻しの2ボタンにし、Markdown入力を使う', async () => {
+    const html = await render(ReviewForm, { request: 'review' })
+    expect(html).toContain('review-decision-buttons')
+    expect(html).toContain('承認</button>')
+    expect(html).toMatch(/差し戻し\s*<\/button>/)
+    expect(html).toContain('markdown-input')
+    expect(html).not.toMatch(/<textarea|<select|レビューを送信/)
+  })
+  it('新規リクエストはタイトルとMarkdown入力を持つ', async () => {
+    const html = await render(ReviewForm, { implementation: 'implementation' })
+    expect(html).toContain('タイトル')
+    expect(html).toContain('markdown-input')
+    expect(html).toContain('レビューを要求</button>')
+    expect(html).not.toContain('review-decision-buttons')
+  })
+})

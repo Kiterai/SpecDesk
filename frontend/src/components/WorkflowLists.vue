@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { date, type ImplementationSummary, type ReviewSummary } from '../api'
+import { workflowDate } from '../workflow'
+import ReviewCards from './ReviewCards.vue'
 const props = defineProps<{
   implementations: ImplementationSummary[]
   reviews: ReviewSummary[]
@@ -26,9 +28,10 @@ const completed = computed(() =>
         :to="`/implementations/${item.id}`"
         class="spec-card"
       >
-        <h3>{{ showDevelopment ? item.development_name : '仕様書の反映作業' }}</h3>
-        <small>開始 {{ date(item.started) }}</small
-        ><small>{{ item.started_by }}</small>
+        <h3 v-if="showDevelopment">{{ item.development_name }}</h3>
+        <h3 v-else class="implementation-card-date">{{ workflowDate(item.started) }}</h3>
+        <small v-if="showDevelopment">開始 {{ date(item.started) }}</small>
+        <small>{{ item.started_by }}</small>
       </RouterLink>
     </div>
     <p v-if="!active.length" class="empty compact">進行中の実装はありません。</p>
@@ -39,19 +42,7 @@ const completed = computed(() =>
         待機中のレビュー <span class="count">{{ reviews.length }}</span>
       </h2>
     </div>
-    <div class="card-grid compact-grid">
-      <RouterLink
-        v-for="item in reviews"
-        :key="item.id"
-        :to="`/reviews/${item.id}`"
-        class="spec-card"
-      >
-        <h3>{{ item.title }}</h3>
-        <small v-if="showDevelopment">{{ item.development_name }}</small>
-        <small>要求 {{ date(item.created) }}</small
-        ><small>{{ item.created_by }}</small>
-      </RouterLink>
-    </div>
+    <ReviewCards :reviews="reviews" :show-development="showDevelopment" />
     <p v-if="!reviews.length" class="empty compact">待機中のレビューはありません。</p>
   </section>
   <section v-if="showCompleted && completed.length" class="workflow-section">

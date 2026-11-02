@@ -2,17 +2,18 @@
 import { ref } from 'vue'
 import { api, run, MAX_NAME_LENGTH } from '../api'
 import { encodeAttachments } from '../workflow'
+import MarkdownInput from './MarkdownInput.vue'
 const props = defineProps<{ implementation?: string; request?: string }>()
 const emit = defineEmits<{ saved: [id: string] }>()
 const title = ref(''),
   body = ref(''),
-  decision = ref('approved'),
   files = ref<File[]>([]),
   busy = ref(false)
 function pick(event: Event) {
   files.value = Array.from((event.target as HTMLInputElement).files || [])
 }
-async function submit() {
+async function submit(decision?: 'approved' | 'changes_requested') {
+  if (props.request && !decision) return
   if (busy.value) return
   busy.value = true
   await run(async () => {
@@ -23,7 +24,7 @@ async function submit() {
     const result = await api(path, 'POST', {
       title: title.value,
       body: body.value,
-      decision: decision.value,
+      decision,
       attachments,
     })
     emit('saved', result.id)
@@ -32,25 +33,30 @@ async function submit() {
 }
 </script>
 <template>
-  <form class="review-form" @submit.prevent="submit">
+  <form class="review-form" @submit.prevent="submit()">
     <fieldset :disabled="busy">
       <label v-if="!request"
         >タイトル<input v-model="title" required :maxlength="MAX_NAME_LENGTH"
       /></label>
-      <label
-        >{{ request ? 'レビューコメント（Markdown）' : 'レビューリクエスト内容（Markdown）'
-        }}<textarea v-model="body" rows="10"></textarea>
-      </label>
+      <MarkdownInput
+        v-model="body"
+        :disabled="busy"
+        :label="request ? 'レビューコメント（Markdown）' : 'レビューリクエスト内容（Markdown）'"
+      />
       <label>添付ファイル（10件・合計5MiBまで）<input type="file" multiple @change="pick" /></label>
-      <label v-if="request"
-        >判定<select v-model="decision">
-          <option value="approved">承認</option>
-          <option value="changes_requested">差し戻し</option>
-        </select></label
-      >
-      <button :disabled="busy">
-        {{ busy ? '送信中…' : request ? 'レビューを送信' : 'レビューを要求' }}
-      </button>
+      <div v-if="request" class="review-decision-buttons">
+        <button type="button" :disabled="busy" @click="submit('approved')">承認</button>
+        <button
+          type="button"
+          class="changes-requested-button"
+          :disabled="busy"
+          @click="submit('changes_requested')"
+        >
+          差し戻し
+        </button>
+      </div>
+      <button v-else :disabled="busy">{{ busy ? '送信中…' : 'レビューを要求' }}</button>
+      <p v-if="busy && request" role="status">送信中…</p>
     </fieldset>
   </form>
 </template>

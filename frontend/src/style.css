@@ -914,25 +914,104 @@ meter {
 .workflow-list li {
   margin: 12px 0;
 }
-.worker-list li {
-  display: flex;
-  align-items: center;
+.worker-card button {
+  margin-top: 16px;
+  align-self: flex-start;
+}
+.spec-card .implementation-card-date {
+  font-size: 20px;
+  font-weight: 800;
+}
+.workflow-page .page-heading {
   flex-wrap: wrap;
+  gap: 20px;
+  align-items: flex-start;
+}
+.workflow-page .page-heading h1 {
+  overflow-wrap: anywhere;
+}
+.workflow-status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 20px;
+  color: #fff;
+  font-size: 24px;
+  font-weight: 800;
+  line-height: 1.4;
+  border-radius: 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.status-active {
+  background: #287344;
+}
+.status-finished {
+  background: #70409b;
+}
+.review-heading {
+  min-width: 0;
+  flex: 1;
+}
+.review-by {
+  font-size: 20px;
+  font-weight: 400;
+}
+.review-by strong,
+.review-issued-at {
+  font-weight: 800;
+}
+.review-issued-at {
+  display: block;
+  font-size: 18px;
+  margin-top: 10px;
+}
+.review-request-link {
+  margin-top: 20px;
+}
+.review-decision-buttons {
+  display: flex;
+  flex-wrap: nowrap;
   gap: 16px;
+}
+.changes-requested-button {
+  background: #70409b;
+}
+.changes-requested-button:hover {
+  background: #5d3482;
+}
+.markdown-input-field {
+  margin: 20px 0;
+}
+.field-label {
+  display: block;
+  font-size: 13px;
+  margin-bottom: 8px;
+  font-weight: 600;
+}
+.markdown-input {
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+.markdown-input:focus-within {
+  border-color: #287344;
+  outline: 2px solid #28734433;
+}
+.markdown-input.disabled {
+  opacity: 0.65;
+}
+.markdown-input .cm-editor {
+  min-height: 240px;
+  height: auto;
+}
+.markdown-input .cm-content {
+  min-height: 240px;
 }
 .review-form fieldset {
   border: 0;
   padding: 0;
   margin: 0;
   min-width: 0;
-}
-.review-form textarea {
-  width: 100%;
-  resize: vertical;
-  min-height: 160px;
-  font:
-    14px/1.7 Consolas,
-    monospace;
 }
 .review-body.markdown-preview {
   border: 1px solid var(--border);

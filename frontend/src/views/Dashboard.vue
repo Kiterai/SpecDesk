@@ -13,15 +13,18 @@ import {
   type Development,
   type User,
   type Spec,
+  type ReviewSummary,
 } from '../api'
 import Modal from '../components/Modal.vue'
 import Pager from '../components/Pager.vue'
 import ContextMenu from '../components/ContextMenu.vue'
 import WorkflowLists from '../components/WorkflowLists.vue'
+import ReviewCards from '../components/ReviewCards.vue'
 import { projectBreadcrumbs, usePageBreadcrumbs } from '../navigation'
 const route = useRoute(),
   router = useRouter()
 const projects = ref<Project[]>([]),
+  homeReviews = ref<ReviewSummary[]>([]),
   project = ref<Project>(),
   development = ref<Development>(),
   loading = ref(true),
@@ -124,7 +127,14 @@ async function load() {
     development.value = await api(`/developments/${route.params.development}`)
     project.value = await api(`/projects/${development.value!.project_id}`)
   } else if (route.params.id) project.value = await api(`/projects/${route.params.id}`)
-  else projects.value = await api('/projects')
+  else {
+    const [items, reviews] = await Promise.all([
+      api<Project[]>('/projects'),
+      api<ReviewSummary[]>('/reviews'),
+    ])
+    projects.value = items
+    homeReviews.value = reviews
+  }
 }
 async function poll() {
   if (project.value && !isNew.value) {
@@ -132,6 +142,10 @@ async function poll() {
       presence.value = await api(`/projects/${project.value!.id}/presence`)
       if (development.value) development.value = await api(`/developments/${development.value.id}`)
       else project.value = await api(`/projects/${project.value!.id}`)
+    })
+  } else if (route.path === '/') {
+    await run(async () => {
+      homeReviews.value = await api('/reviews')
     })
   }
 }
@@ -349,7 +363,16 @@ async function deleteTarget() {
             <span>＋</span>新しいプロジェクト
           </button>
         </div>
-        <p v-if="!projects.length" class="empty">プロジェクトはありません。</p></template
+        <p v-if="!projects.length" class="empty">プロジェクトはありません。</p>
+        <section class="workflow-section">
+          <div class="section-heading">
+            <h2>
+              待機中のレビュー <span class="count">{{ homeReviews.length }}</span>
+            </h2>
+          </div>
+          <ReviewCards :reviews="homeReviews" show-project show-development />
+          <p v-if="!homeReviews.length" class="empty compact">待機中のレビューはありません。</p>
+        </section></template
       >
       <template v-else-if="isNew">
         <h1>新規開発</h1>
@@ -531,10 +554,16 @@ async function deleteTarget() {
               ワーカーを登録
             </button>
           </div>
-          <ul class="workflow-list worker-list">
-            <li v-for="worker in development.workers" :key="worker.id">
-              <span>{{ worker.name }} · {{ worker.revoked ? '無効' : '有効' }}</span
-              ><button
+          <div class="card-grid compact-grid worker-cards">
+            <article
+              v-for="worker in development.workers"
+              :key="worker.id"
+              class="spec-card worker-card"
+            >
+              <h3>{{ worker.name }}</h3>
+              <small>{{ worker.revoked ? '無効' : '有効' }}</small>
+              <small>登録 {{ date(worker.created) }}</small>
+              <button
                 v-if="!worker.revoked"
                 class="secondary"
                 :disabled="busy"
@@ -542,8 +571,8 @@ async function deleteTarget() {
               >
                 APIキーを無効化
               </button>
-            </li>
-          </ul>
+            </article>
+          </div>
           <p v-if="!development.workers.length" class="empty compact">
             登録済みのワーカーはありません。
           </p>

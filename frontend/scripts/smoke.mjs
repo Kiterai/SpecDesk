@@ -280,6 +280,13 @@ try {
   assert.equal(review.status, 'open')
   assert.equal(await (await admin(`/review-files/${review.attachments[0].id}`)).text(), '添付資料')
   assert.ok((await admin(`/projects/${project.id}`)).reviews.some((r) => r.id === request.id))
+  const homeReviews = await admin('/reviews')
+  assert.ok(
+    homeReviews.some(
+      (r) => r.id === request.id && r.project_id === project.id && r.development_id === dev.id,
+    ),
+  )
+  await anonymous('/reviews', 'GET', undefined, 401)
   await worker(`/reviews/${request.id}/comments`, 'POST', { body: 'OK', decision: 'approved' }, 403)
   await admin(`/reviews/${request.id}/comments`, 'POST', {
     body: '修正をお願いします',
@@ -288,6 +295,7 @@ try {
   })
   review = await admin(`/reviews/${request.id}`)
   assert.equal(review.status, 'closed')
+  assert.ok(!(await admin('/reviews')).some((r) => r.id === request.id))
   assert.equal(review.comments[0].decision, 'changes_requested')
   assert.equal(review.attachments.length, 2)
   assert.equal((await admin(`/implementations/${implementation.id}`)).status, 'in_progress')
@@ -395,7 +403,7 @@ try {
   await first.wait(first.isClosed)
   await second.wait(second.isClosed)
   console.log(
-    'PASS: 認証・Origin・共同編集（同時変更含む）・永続化・履歴集約・文字作者情報・カーソル共有・実装開始/完了・開始時仕様の保持・ワーカー認証/失効・レビュー/添付・画像・改名と日時維持・参照元表示・参照解除・削除・管理者保護・SPA配信',
+    'PASS: 認証・Origin・共同編集（同時変更含む）・永続化・履歴集約・文字作者情報・カーソル共有・実装開始/完了・開始時仕様の保持・ワーカー認証/失効・レビュー/添付・ホームの待機レビュー・画像・改名と日時維持・参照元表示・参照解除・削除・管理者保護・SPA配信',
   )
   console.log(
     skipMail

@@ -21,6 +21,7 @@ const router = createRouter({
     { path: '/developments/:development', component: Dashboard },
     { path: '/specs/:id', component: () => import('./views/Editor.vue') },
     { path: '/implementations/:id', component: () => import('./views/Implementation.vue') },
+    { path: '/implementations/:id/reviews/new', component: () => import('./views/NewReview.vue') },
     { path: '/reviews/:id', component: () => import('./views/Review.vue') },
     { path: '/settings', component: Account },
     { path: '/admin', component: Account },

@@ -6,6 +6,7 @@ import DOMPurify from 'dompurify'
 import { api, run, date, PRESENCE_POLL_MS, type ReviewSummary } from '../api'
 import { usePageBreadcrumbs } from '../navigation'
 import ReviewForm from '../components/ReviewForm.vue'
+import { workflowStatusClass } from '../workflow'
 interface Review extends ReviewSummary {
   development_id: string
   development_name: string
@@ -55,10 +56,19 @@ onUnmounted(() => clearInterval(timer))
     <p v-if="!item" class="empty">読み込み中…</p>
     <template v-else>
       <div class="page-heading">
-        <h1>{{ item.title }}</h1>
-        <span class="pill">{{ item.status === 'open' ? 'オープン' : 'クローズ' }}</span>
+        <div class="review-heading">
+          <h1>
+            {{ item.title }}
+            <span class="review-by"
+              >by <strong>{{ item.created_by }}</strong></span
+            >
+          </h1>
+          <strong class="review-issued-at">{{ date(item.created) }}</strong>
+        </div>
+        <span class="workflow-status" :class="workflowStatusClass(item.status)">{{
+          item.status === 'open' ? 'オープン' : 'クローズ'
+        }}</span>
       </div>
-      <p>{{ item.created_by }} · {{ date(item.created) }}</p>
       <article class="markdown-preview review-body" v-html="render(item.body)"></article>
       <ul class="workflow-list">
         <li v-for="file in requestFiles" :key="file.id">

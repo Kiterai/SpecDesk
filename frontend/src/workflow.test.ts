@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { encodeAttachments, MAX_REVIEW_BYTES, MAX_REVIEW_FILES } from './workflow'
+import {
+  encodeAttachments,
+  MAX_REVIEW_BYTES,
+  MAX_REVIEW_FILES,
+  workflowDate,
+  implementationTitle,
+  workflowStatusClass,
+} from './workflow'
 
 describe('レビュー添付ファイル', () => {
   it('日本語ファイル名と内容をBase64で送信する', async () => {
@@ -19,5 +26,25 @@ describe('レビュー添付ファイル', () => {
     await expect(
       encodeAttachments([new File([new Uint8Array(MAX_REVIEW_BYTES)], 'a'), new File(['x'], 'b')]),
     ).rejects.toThrow('5MiB')
+  })
+})
+
+describe('実装の発行日時', () => {
+  it('ローカル日時を秒なし・ゼロ埋めで表示する', () => {
+    expect(workflowDate(new Date(2026, 0, 2, 3, 4, 59).getTime())).toBe('2026/01/02 03:04')
+  })
+  it('実装の見出しを開発名(発行日時)にする', () => {
+    expect(implementationTitle('hoge', new Date(2026, 9, 24, 12, 34).getTime())).toBe(
+      'hoge(2026/10/24 12:34)',
+    )
+  })
+})
+
+describe('状態ラベルの配色', () => {
+  it.each(['in_progress', 'open'] as const)('%s は緑の状態にする', (status) => {
+    expect(workflowStatusClass(status)).toBe('status-active')
+  })
+  it.each(['completed', 'closed'] as const)('%s は紫の状態にする', (status) => {
+    expect(workflowStatusClass(status)).toBe('status-finished')
   })
 })

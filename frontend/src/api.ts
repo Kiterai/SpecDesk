@@ -48,6 +48,8 @@ export interface ReviewSummary {
   status: 'open' | 'closed'
   created: number
   created_by: string
+  project_id?: string
+  project_name?: string
 }
 export interface Worker {
   id: string

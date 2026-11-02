@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import {
@@ -13,7 +13,8 @@ import {
 } from '../api'
 import { usePageBreadcrumbs } from '../navigation'
 import Modal from '../components/Modal.vue'
-import ReviewForm from '../components/ReviewForm.vue'
+import ReviewCards from '../components/ReviewCards.vue'
+import { implementationTitle, workflowStatusClass } from '../workflow'
 interface Implementation extends ImplementationSummary {
   project_id: string
   project_name: string
@@ -22,7 +23,6 @@ interface Implementation extends ImplementationSummary {
   reviews: ReviewSummary[]
 }
 const route = useRoute(),
-  router = useRouter(),
   item = ref<Implementation>(),
   confirming = ref(false),
   busy = ref(false)
@@ -77,41 +77,32 @@ onUnmounted(() => clearInterval(timer))
     <p v-if="!item" class="empty">読み込み中…</p>
     <template v-else>
       <div class="page-heading">
-        <h1>{{ item.development_name }}の実装</h1>
-        <span class="pill">{{ item.status === 'in_progress' ? '進行中' : '完了' }}</span>
+        <h1>{{ implementationTitle(item.development_name, item.started) }}</h1>
+        <span class="workflow-status" :class="workflowStatusClass(item.status)">{{
+          item.status === 'in_progress' ? '進行中' : '完了'
+        }}</span>
       </div>
-      <p>開始 {{ date(item.started) }} · {{ item.started_by }}</p>
       <p v-if="item.completed">完了 {{ date(item.completed) }} · {{ item.completed_by }}</p>
       <button v-if="item.status === 'in_progress'" :disabled="busy" @click="confirming = true">
         実装を完了する
       </button>
       <section class="workflow-section">
         <h2>待機中のレビュー</h2>
-        <ul class="workflow-list">
-          <li v-for="review in waiting" :key="review.id">
-            <RouterLink :to="`/reviews/${review.id}`">{{ review.title }}</RouterLink> ·
-            {{ date(review.created) }}
-          </li>
-        </ul>
+        <ReviewCards :reviews="waiting" />
         <p v-if="!waiting.length" class="muted">待機中のレビューはありません。</p>
       </section>
-      <section v-if="item.status === 'in_progress'" class="workflow-section">
-        <h2>レビューを要求</h2>
-        <ReviewForm :implementation="item.id" @saved="(id) => router.push(`/reviews/${id}`)" />
-      </section>
+      <RouterLink
+        v-if="item.status === 'in_progress'"
+        class="button review-request-link"
+        :to="`/implementations/${item.id}/reviews/new`"
+        >レビューを要求</RouterLink
+      >
       <section
         v-if="item.reviews.some((review) => review.status === 'closed')"
         class="workflow-section"
       >
         <h2>終了したレビュー</h2>
-        <ul class="workflow-list">
-          <li
-            v-for="review in item.reviews.filter((review) => review.status === 'closed')"
-            :key="review.id"
-          >
-            <RouterLink :to="`/reviews/${review.id}`">{{ review.title }}</RouterLink>
-          </li>
-        </ul>
+        <ReviewCards :reviews="item.reviews.filter((review) => review.status === 'closed')" />
       </section>
       <section class="workflow-section">
         <h2>開始時点の仕様書</h2>
