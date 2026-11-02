@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { api, run, user, safeRedirect } from '../api'
+import { api, run, user, safeRedirect, MAX_ACCOUNT_ID_LENGTH, ACCOUNT_ID_PATTERN } from '../api'
 const route = useRoute(),
   router = useRouter()
 const email = ref(''),
   name = ref(''),
+  accountId = ref(''),
   password = ref(''),
   confirmation = ref(''),
   mode = ref(route.path.slice(1)),
@@ -66,7 +67,12 @@ async function submit() {
     }
     if (mode.value !== 'verify' && password.value !== confirmation.value)
       throw new Error('確認用パスワードが一致しません')
-    await api('/tokens', 'POST', { token, name: name.value, password: password.value })
+    await api('/tokens', 'POST', {
+      token,
+      name: name.value,
+      account_id: accountId.value,
+      password: password.value,
+    })
     done.value = '手続きが完了しました。'
     if (mode.value === 'register' && avatar.value) {
       await api('/login', 'POST', { email: email.value, password: password.value })
@@ -96,6 +102,18 @@ async function submit() {
             :readonly="!!token" /></label
         ><label v-if="mode === 'register'"
           >表示名<input v-model="name" autocomplete="nickname" required maxlength="100" /></label
+        ><label v-if="mode === 'register'"
+          >ID<input
+            v-model="accountId"
+            autocomplete="username"
+            required
+            :maxlength="MAX_ACCOUNT_ID_LENGTH"
+            :pattern="ACCOUNT_ID_PATTERN"
+            autocapitalize="none"
+            :spellcheck="false"
+          /><small
+            >英数字・アンダーバーが使えます。大文字・小文字を区別せず、他のユーザと重複できません。</small
+          ></label
         ><label v-if="!['forgot', 'verify'].includes(mode)"
           >パスワード<input
             v-model="password"

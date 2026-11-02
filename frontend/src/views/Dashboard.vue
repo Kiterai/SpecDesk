@@ -354,14 +354,13 @@ async function deleteTarget() {
           </div>
           <span class="pill">{{ projects.length }} プロジェクト</span>
         </div>
-        <div class="card-grid">
+        <div class="card-grid compact-grid project-grid">
           <RouterLink
             v-for="p in projects"
             :key="p.id"
             :to="`/projects/${p.id}`"
             class="project-card"
-            ><span class="folder-icon">▱</span>
-            <h2>{{ p.name }}</h2>
+            ><h2>{{ p.name }}</h2>
             <span class="card-link">プロジェクトを開く <b>↗</b></span></RouterLink
           ><button class="new-card" @click="openProjectDialog">
             <span>＋</span>新しいプロジェクト
@@ -626,7 +625,7 @@ async function deleteTarget() {
           :src="`/api/users/${u.id}/avatar`"
           alt=""
         /><span
-          >{{ u.name }}<small>{{ u.email }}</small></span
+          >{{ u.name }}<small>{{ u.account_id }}</small></span
         ></label
       ><button class="full" :disabled="busy || !selectedUsers.length">選択したユーザを追加</button>
     </form></Modal

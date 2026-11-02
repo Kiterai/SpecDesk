@@ -56,8 +56,7 @@ async fn invite_is_single_use_and_never_grants_admin() {
         "member@example.test",
         now() + INVITE_SECONDS * 1000,
     );
-    let payload =
-        json!({"token":token,"name":"参加者","password":"Valid-password-2026","admin":true});
+    let payload = json!({"token":token,"name":"参加者","account_id":"Member_2026","password":"Valid-password-2026","admin":true});
     let _ = consume_token(State(app.clone()), Json(payload.clone()))
         .await
         .unwrap();
@@ -75,6 +74,117 @@ async fn invite_is_single_use_and_never_grants_admin() {
         )
         .unwrap();
     assert!(!admin);
+}
+
+#[tokio::test]
+async fn account_ids_are_required_unique_case_insensitively_and_failed_registration_keeps_token() {
+    let (app, _, _) = setup();
+    accounts::initialize(&mut app.db()).unwrap();
+    let first = insert_token(
+        &app,
+        "invite",
+        None,
+        "first@example.test",
+        now() + INVITE_SECONDS * 1000,
+    );
+    let second = insert_token(
+        &app,
+        "invite",
+        None,
+        "second@example.test",
+        now() + INVITE_SECONDS * 1000,
+    );
+    for invalid in [
+        Value::Null,
+        json!(""),
+        json!("with space"),
+        json!("日本語"),
+        json!("bad-id"),
+        json!("a".repeat(65)),
+    ] {
+        assert!(consume_token(State(app.clone()), Json(json!({"token":first,"name":"同じ名前","account_id":invalid,"password":"Valid-password-2026"}))).await.is_err());
+    }
+    let _ = consume_token(State(app.clone()), Json(json!({"token":first,"name":"同じ名前","account_id":"Mixed_CASE1","password":"Valid-password-2026"}))).await.unwrap();
+    assert!(consume_token(State(app.clone()), Json(json!({"token":second,"name":"同じ名前","account_id":"mixed_case1","password":"Valid-password-2026"}))).await.is_err());
+    let _ = consume_token(State(app.clone()), Json(json!({"token":second,"name":"同じ名前","account_id":"another_2","password":"Valid-password-2026"}))).await.unwrap();
+}
+
+#[tokio::test]
+async fn account_id_changes_require_confirmation_and_leave_membership_and_sessions_intact() {
+    let (app, u, headers) = setup();
+    accounts::initialize(&mut app.db()).unwrap();
+    let old = me(State(app.clone()), headers.clone()).await.unwrap().0["account_id"].clone();
+    let pid = project_create(
+        State(app.clone()),
+        headers.clone(),
+        Json(json!({"name":"所属"})),
+    )
+    .await
+    .unwrap()
+    .0["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let payload = json!({"name":"変更後","email":u.email,"account_id":"New_ID"});
+    assert!(
+        settings(State(app.clone()), headers.clone(), Json(payload.clone()))
+            .await
+            .is_err()
+    );
+    assert_eq!(current(&app, &headers).unwrap().name, u.name);
+    assert_eq!(
+        me(State(app.clone()), headers.clone()).await.unwrap().0["account_id"],
+        old
+    );
+    let mut confirmed = payload;
+    confirmed["confirm_account_id_change"] = json!(true);
+    let _ = settings(State(app.clone()), headers.clone(), Json(confirmed.clone()))
+        .await
+        .unwrap();
+    let updated = me(State(app.clone()), headers.clone()).await.unwrap().0;
+    assert_eq!(updated["id"], u.id);
+    assert_eq!(updated["account_id"], "New_ID");
+    member(&app.db(), &pid, &u).unwrap();
+    let other = insert_token(
+        &app,
+        "invite",
+        None,
+        "other@example.test",
+        now() + INVITE_SECONDS * 1000,
+    );
+    let _ = consume_token(State(app.clone()), Json(json!({"token":other,"name":"他の人","account_id":"Taken_ID","password":"Valid-password-2026"}))).await.unwrap();
+    confirmed["account_id"] = json!("TAKEN_id");
+    confirmed["name"] = json!("保存されない名前");
+    confirmed["password"] = json!("Changed-password-2026");
+    assert!(
+        settings(State(app.clone()), headers.clone(), Json(confirmed))
+            .await
+            .is_err()
+    );
+    assert_eq!(current(&app, &headers).unwrap().name, "変更後");
+    assert_eq!(
+        me(State(app.clone()), headers.clone()).await.unwrap().0["account_id"],
+        "New_ID"
+    );
+    let directory = users(State(app.clone()), headers.clone()).await.unwrap().0;
+    assert!(
+        directory
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row.get("email").is_none() && row["account_id"].is_string())
+    );
+    let detail = project(State(app.clone()), headers.clone(), Path(pid))
+        .await
+        .unwrap()
+        .0;
+    assert!(detail["members"][0].get("email").is_none());
+    assert_eq!(detail["members"][0]["account_id"], "New_ID");
+    assert!(
+        admin_users(State(app), headers).await.unwrap().0[0]
+            .get("email")
+            .is_some()
+    );
 }
 
 #[tokio::test]

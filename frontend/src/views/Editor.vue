@@ -22,6 +22,8 @@ import {
   type RemoteCursor,
 } from '../collaboration-model'
 import { editorCollaboration, refreshCollaboration } from '../editor-collaboration'
+import { historyDiffLines } from '../history-diff'
+import NumberedDiff from '../components/NumberedDiff.vue'
 interface Asset {
   id: string
   name: string
@@ -66,13 +68,7 @@ usePageBreadcrumbs(() =>
 const rendered = computed(() =>
   DOMPurify.sanitize(marked.parse(body.value, { async: false }) as string),
 )
-const changes = computed(() =>
-  selected.value?.patches
-    ? selected.value.patches.flatMap((patch) => diffLines(patch.removed, patch.inserted))
-    : selected.value
-      ? diffLines(selected.value.previous_body, selected.value.body)
-      : [],
-)
+const changes = computed(() => (selected.value ? historyDiffLines(selected.value) : []))
 const counts = (r: Revision) => {
   if (r.patches) {
     const added = new Set<string>(),
@@ -538,14 +534,9 @@ async function openHistory() {
       </nav>
       <div class="history-diff" role="region" aria-label="変更diff" tabindex="0">
         <h3 v-if="selected">{{ selected.title }}</h3>
-        <pre
-          v-for="(change, index) in changes"
-          :key="index"
-          :class="{ 'diff-added': change.added, 'diff-removed': change.removed }"
-          >{{ change.value }}</pre>
-      </div>
-    </div></Modal
-  >
+        <NumberedDiff :lines="changes" />
+      </div></div
+  ></Modal>
   <Modal v-if="deleteAsset" title="画像を削除" @close="deleteAsset = undefined"
     ><p>「{{ deleteAsset.name }}」を削除しますか？仕様書に貼り付けた画像も表示されなくなります。</p>
     <button class="danger-button full" @click="removeAsset">削除する</button></Modal

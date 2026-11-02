@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { api, user, run, type User } from '../api'
+import { api, user, run, MAX_ACCOUNT_ID_LENGTH, ACCOUNT_ID_PATTERN, type User } from '../api'
 import Modal from '../components/Modal.vue'
 import { usePageBreadcrumbs } from '../navigation'
 const route = useRoute(),
@@ -9,6 +9,8 @@ const route = useRoute(),
   isAdmin = computed(() => route.path === '/admin')
 usePageBreadcrumbs(() => [{ label: isAdmin.value ? 'システム管理' : 'ユーザ設定' }])
 const name = ref(user.value?.name || ''),
+  accountId = ref(user.value?.account_id || ''),
+  confirmId = ref(false),
   email = ref(user.value?.email || ''),
   password = ref(''),
   confirmation = ref(''),
@@ -22,7 +24,7 @@ onMounted(() => {
   if (isAdmin.value) run(load)
 })
 async function load() {
-  users.value = await api('/users')
+  users.value = await api('/admin/users')
 }
 async function action(task: () => Promise<unknown>) {
   if (busy.value) return
@@ -31,11 +33,17 @@ async function action(task: () => Promise<unknown>) {
   await run(task)
   busy.value = false
 }
-async function save() {
+async function save(confirmed = false) {
+  if (accountId.value !== user.value?.account_id && !confirmed) {
+    confirmId.value = true
+    return
+  }
   await action(async () => {
     if (password.value !== confirmation.value) throw new Error('確認用パスワードが一致しません')
     const response = await api('/me', 'PUT', {
       name: name.value,
+      account_id: accountId.value,
+      confirm_account_id_change: confirmed,
       email: email.value,
       password: password.value,
     })
@@ -48,6 +56,7 @@ async function save() {
     } else user.value = await api('/me')
     password.value = ''
     confirmation.value = ''
+    confirmId.value = false
   })
 }
 async function upload(event: Event) {
@@ -96,9 +105,21 @@ async function manage(u: User, remove = false) {
             /><small>正方形の128 × 128pxに自動調整します。</small></label
           >
         </div>
-        <form @submit.prevent="save">
+        <form @submit.prevent="save()">
           <label
             >表示名<input v-model="name" required maxlength="100" autocomplete="nickname" /></label
+          ><label
+            >ID<input
+              v-model="accountId"
+              required
+              :maxlength="MAX_ACCOUNT_ID_LENGTH"
+              :pattern="ACCOUNT_ID_PATTERN"
+              autocomplete="username"
+              autocapitalize="none"
+              :spellcheck="false"
+            /><small
+              >英数字・アンダーバーが使えます。大文字・小文字を区別せず一意です。変更時は確認が必要です。</small
+            ></label
           ><label
             >メールアドレス<input
               v-model="email"
@@ -146,6 +167,7 @@ async function manage(u: User, remove = false) {
           <img :src="`/api/users/${u.id}/avatar`" alt="" />
           <div>
             <strong>{{ u.name }} <span v-if="u.id === user?.id" class="badge">自分</span></strong
+            ><small>{{ u.account_id }}</small
             ><small>{{ u.email }}</small>
           </div>
           <span class="badge">{{ u.admin ? '管理者' : '一般ユーザ' }}</span
@@ -162,6 +184,15 @@ async function manage(u: User, remove = false) {
       </section></template
     >
   </main>
+  <Modal v-if="confirmId" title="IDを変更" @close="!busy && (confirmId = false)">
+    <p>
+      IDを「{{ user?.account_id }}」から「{{
+        accountId
+      }}」に変更します。他のメンバーがあなたを識別するIDが変わります。続けますか？
+    </p>
+    <button class="full" :disabled="busy" @click="save(true)">IDを変更して保存</button>
+    <button class="secondary full" :disabled="busy" @click="confirmId = false">キャンセル</button>
+  </Modal>
   <Modal v-if="toDelete" title="ユーザを削除" @close="toDelete = undefined"
     ><p>{{ toDelete.name }} さんを削除します。元に戻せません。続けますか？</p>
     <button class="danger-button full" :disabled="busy" @click="manage(toDelete!, true)">

@@ -174,6 +174,19 @@ try {
   await admin('/login', 'POST', { email: adminEmail, password: 'wrong' }, 400)
   const cookie = await admin('/login', 'POST', { email: adminEmail, password: adminPassword })
   const me = await admin('/me')
+  assert.match(me.account_id, /^[A-Za-z0-9_]+$/)
+  const idChange = { name: me.name, email: me.email, account_id: `Smoke_${suffix}` }
+  await admin('/me', 'PUT', idChange, 400)
+  await admin('/me', 'PUT', { ...idChange, confirm_account_id_change: true })
+  assert.equal((await admin('/me')).account_id, idChange.account_id)
+  const directory = await admin('/users')
+  assert(directory.every((u) => !('email' in u)))
+  assert.equal(directory.find((u) => u.id === me.id).account_id, idChange.account_id)
+  await admin('/me', 'PUT', {
+    ...idChange,
+    account_id: me.account_id,
+    confirm_account_id_change: true,
+  })
   assert.equal(me.admin, true)
   const crossOrigin = await fetch(`${base}/api/projects`, {
     method: 'POST',
@@ -424,6 +437,7 @@ try {
     await anonymous('/tokens', 'POST', {
       token: invite,
       name: '参加者',
+      account_id: `member_${suffix}`,
       password: 'Member-password-2026',
     })
     await anonymous(

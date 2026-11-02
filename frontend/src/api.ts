@@ -2,9 +2,12 @@ import { ref } from 'vue'
 export interface User {
   id: string
   name: string
-  email: string
-  admin: boolean
+  account_id: string
+  email?: string
+  admin?: boolean
 }
+export const MAX_ACCOUNT_ID_LENGTH = 64
+export const ACCOUNT_ID_PATTERN = '[A-Za-z0-9_]+'
 export interface Spec {
   id: string
   title: string

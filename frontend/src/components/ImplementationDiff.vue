@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { date, type ImplementationDiffResult } from '../api'
 import { unifiedDiffLines } from '../workflow'
+import NumberedDiff from './NumberedDiff.vue'
 defineProps<{ diff: ImplementationDiffResult }>()
 const changeLabel = { added: '追加', modified: '変更', removed: '削除' }
 </script>
@@ -34,10 +35,11 @@ const changeLabel = { added: '追加', modified: '変更', removed: '削除' }
       <p v-if="spec.diff_mode === 'bounded_replacement'" class="muted diff-note">
         大きな変更のため、変更区間を削除と追加にまとめて表示しています。
       </p>
-      <pre
+      <NumberedDiff
         v-if="spec.unified_diff"
         class="implementation-unified-diff"
-      ><span v-for="(line,index) in unifiedDiffLines(spec.unified_diff)" :key="index" :class="`patch-line patch-${line.kind}`"><span class="patch-number" aria-label="変更前の行番号">{{ line.oldLine ?? '' }}</span><span class="patch-number" aria-label="変更後の行番号">{{ line.newLine ?? '' }}</span><span class="patch-text">{{ line.text || ' ' }}</span></span></pre>
+        :lines="unifiedDiffLines(spec.unified_diff)"
+      />
       <p v-else class="muted diff-note">
         {{
           spec.change === 'added'

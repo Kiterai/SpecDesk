@@ -36,6 +36,7 @@ mod operations;
 use operations::*;
 mod collaboration;
 use collaboration::merge;
+mod accounts;
 mod mcp;
 mod workflow;
 
@@ -286,8 +287,16 @@ async fn origin_guard(State(app): State<App>, req: Request, next: Next) -> Respo
     }
     next.run(req).await
 }
-async fn me(State(a): State<App>, h: HeaderMap) -> AppResult<Json<User>> {
-    Ok(Json(current(&a, &h)?))
+async fn me(State(a): State<App>, h: HeaderMap) -> AppResult<Json<Value>> {
+    let u = current(&a, &h)?;
+    let account_id: Option<String> =
+        a.db()
+            .query_row("SELECT account_id FROM users WHERE id=?", [&u.id], |r| {
+                r.get(0)
+            })?;
+    let mut result = json!(u);
+    result["account_id"] = json!(account_id);
+    Ok(Json(result))
 }
 async fn login(State(a): State<App>, Json(v): Json<Value>) -> AppResult<Response> {
     let e = email(text(&v, "email")?)?;
@@ -450,6 +459,8 @@ async fn consume_token(State(a): State<App>, Json(v): Json<Value>) -> AppResult<
     match kind.as_str() {
         "invite" => {
             let name = text(&v, "name")?;
+            let account_id = accounts::validate(&v["account_id"])?;
+            accounts::available(&tx, &account_id, None)?;
             let hash = password(v["password"].as_str().unwrap_or(""))?;
             if tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM users WHERE email=?)",
@@ -459,8 +470,8 @@ async fn consume_token(State(a): State<App>, Json(v): Json<Value>) -> AppResult<
                 return Err(bad("登録済みのメールアドレスです"));
             }
             tx.execute(
-                "INSERT INTO users(id,name,email,password) VALUES(?,?,?,?)",
-                params![id(), name, e, hash],
+                "INSERT INTO users(id,name,email,password,account_id) VALUES(?,?,?,?,?)",
+                params![id(), name, e, hash, account_id],
             )?;
         }
         "reset" => {
@@ -503,15 +514,34 @@ async fn settings(
         None
     };
     {
-        let db = a.db();
-        db.execute("UPDATE users SET name=? WHERE id=?", params![name, u.id])?;
+        let mut db = a.db();
+        let tx = db.transaction()?;
+        let old: Option<String> =
+            tx.query_row("SELECT account_id FROM users WHERE id=?", [&u.id], |r| {
+                r.get(0)
+            })?;
+        let account_id = if v.get("account_id").is_some() {
+            let value = accounts::validate(&v["account_id"])?;
+            if old.as_deref() != Some(&value) && v["confirm_account_id_change"] != true {
+                return Err(bad("IDの変更には警告の確認が必要です"));
+            }
+            accounts::available(&tx, &value, Some(&u.id))?;
+            Some(value)
+        } else {
+            old
+        };
+        tx.execute(
+            "UPDATE users SET name=?,account_id=? WHERE id=?",
+            params![name, account_id, u.id],
+        )?;
         if let Some(hash) = hash {
-            db.execute(
+            tx.execute(
                 "UPDATE users SET password=? WHERE id=?",
                 params![hash, u.id],
             )?;
-            db.execute("DELETE FROM sessions WHERE user_id=?", [&u.id])?;
+            tx.execute("DELETE FROM sessions WHERE user_id=?", [&u.id])?;
         }
+        tx.commit()?;
     }
     if e != u.email {
         issue(&a, "email", Some(&u.id), &e, VERIFY_SECONDS, "verify").await?;
@@ -655,7 +685,7 @@ async fn project(
     )?;
     let members = list(
         &db,
-        "SELECT u.id,u.name,u.email FROM users u JOIN members m ON m.user_id=u.id WHERE m.project_id=? ORDER BY u.name",
+        "SELECT u.id,u.name,u.account_id FROM users u JOIN members m ON m.user_id=u.id WHERE m.project_id=? ORDER BY u.name",
         &[&pid],
     )?;
     let mut result = workflow::overview(&db, &pid, None)?;
@@ -670,7 +700,15 @@ async fn users(State(a): State<App>, h: HeaderMap) -> AppResult<Json<Value>> {
     current(&a, &h)?;
     Ok(Json(json!(list(
         &a.db(),
-        "SELECT id,name,email,admin FROM users ORDER BY name",
+        "SELECT id,name,account_id FROM users ORDER BY name",
+        &[]
+    )?)))
+}
+async fn admin_users(State(a): State<App>, h: HeaderMap) -> AppResult<Json<Value>> {
+    admin(&current(&a, &h)?)?;
+    Ok(Json(json!(list(
+        &a.db(),
+        "SELECT id,name,account_id,email,admin FROM users ORDER BY name",
         &[]
     )?)))
 }
@@ -1111,9 +1149,10 @@ async fn main() {
     {
         std::fs::create_dir_all(parent).expect("create data directory");
     }
-    let db = Connection::open(path).expect("open database");
+    let mut db = Connection::open(path).expect("open database");
     db.execute_batch(include_str!("schema.sql"))
         .expect("initialize schema");
+    accounts::initialize(&mut db).expect("initialize account IDs");
     if db
         .query_row("SELECT count(*) FROM users", [], |r| r.get::<_, i64>(0))
         .unwrap()
@@ -1127,8 +1166,15 @@ async fn main() {
         )
         .expect("initial password must be at least 12 bytes");
         db.execute(
-            "INSERT INTO users(id,name,email,password,admin) VALUES(?,?,?,?,1)",
-            params![id(), env("INITIAL_ADMIN_NAME", "管理者"), e, hash],
+            "INSERT INTO users(id,name,email,password,admin,account_id) VALUES(?,?,?,?,1,?)",
+            params![
+                id(),
+                env("INITIAL_ADMIN_NAME", "管理者"),
+                e,
+                hash,
+                accounts::validate(&json!(env("INITIAL_ADMIN_ID", "admin")))
+                    .expect("valid initial account ID")
+            ],
         )
         .unwrap();
     }
@@ -1150,6 +1196,7 @@ async fn main() {
         .route("/users", get(users))
         .route("/users/{id}/avatar", get(avatar))
         .route("/admin/invite", post(invite))
+        .route("/admin/users", get(admin_users))
         .route("/admin/users/{id}", post(user_manage))
         .route("/projects", get(projects).post(project_create))
         .route("/projects/{id}", get(project))

@@ -492,14 +492,18 @@ a:focus-visible {
   display: flex;
   flex-direction: column;
 }
+.project-grid .project-card,
+.project-grid .new-card {
+  min-height: calc(235px * var(--list-card-scale));
+  padding: 16px;
+}
+.project-grid .project-card h2 {
+  line-height: 1.4;
+  margin-bottom: 8px;
+}
 .project-card h2 {
   font-size: 20px;
   overflow-wrap: anywhere;
-}
-.folder-icon {
-  font-size: 30px;
-  color: #789780;
-  margin-bottom: 14px;
 }
 .card-link {
   display: flex;
@@ -1022,7 +1026,7 @@ meter {
   background: #e1e5e8;
   color: #465158;
 }
-.implementation-unified-diff {
+.numbered-diff {
   margin: 0;
   overflow: auto;
   font:
@@ -1397,15 +1401,6 @@ meter {
 .history-diff {
   overflow: auto;
   padding-left: 20px;
-}
-.history-diff pre {
-  font:
-    12px/1.7 Consolas,
-    monospace;
-  margin: 0;
-  padding: 3px 10px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 .history-diff h3 {
   font-size: 13px;

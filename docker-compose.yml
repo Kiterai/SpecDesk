@@ -8,6 +8,7 @@ services:
       INITIAL_ADMIN_EMAIL: ${INITIAL_ADMIN_EMAIL:?Copy .env.example to .env}
       INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:?Set an initial password}
       INITIAL_ADMIN_NAME: ${INITIAL_ADMIN_NAME:-管理者}
+      INITIAL_ADMIN_ID: ${INITIAL_ADMIN_ID:-admin}
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       SMTP_HOST: ${SMTP_HOST:-mailpit}
