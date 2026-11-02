@@ -17,6 +17,9 @@ export interface Development {
   updated: number
   project_id: string
   specs: Spec[]
+  implementations: ImplementationSummary[]
+  reviews: ReviewSummary[]
+  workers: Worker[]
 }
 export interface Project {
   id: string
@@ -24,6 +27,33 @@ export interface Project {
   specs: Spec[]
   developments: Development[]
   members: User[]
+  implementations: ImplementationSummary[]
+  reviews: ReviewSummary[]
+}
+export interface ImplementationSummary {
+  id: string
+  development_id: string
+  development_name: string
+  status: 'in_progress' | 'completed'
+  started: number
+  completed: number | null
+  started_by: string
+  completed_by: string | null
+}
+export interface ReviewSummary {
+  id: string
+  implementation_id: string
+  development_name?: string
+  title: string
+  status: 'open' | 'closed'
+  created: number
+  created_by: string
+}
+export interface Worker {
+  id: string
+  name: string
+  created: number
+  revoked: number | null
 }
 export const user = ref<User | null>(null)
 export const notice = ref('')

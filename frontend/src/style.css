@@ -899,6 +899,54 @@ meter {
 .editor-action-buttons button {
   white-space: nowrap;
 }
+.workflow-page {
+  max-width: 1100px;
+  margin: auto;
+  padding: 32px 24px 56px;
+}
+.workflow-section {
+  margin-top: 36px;
+}
+.workflow-list {
+  padding-left: 22px;
+  overflow-wrap: anywhere;
+}
+.workflow-list li {
+  margin: 12px 0;
+}
+.worker-list li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+.review-form fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.review-form textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 160px;
+  font:
+    14px/1.7 Consolas,
+    monospace;
+}
+.review-body.markdown-preview {
+  border: 1px solid var(--border);
+  min-height: 80px;
+}
+.snapshot-spec {
+  margin-top: 14px;
+  border: 1px solid var(--border);
+}
+.snapshot-spec summary {
+  cursor: pointer;
+  padding: 14px;
+  overflow-wrap: anywhere;
+}
 .editor-panes {
   display: grid;
   grid-template-columns: 1fr 1fr;

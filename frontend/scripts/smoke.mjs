@@ -201,7 +201,9 @@ try {
   await second.wait(() => second.doc.getText('content').toString().includes('共同編集'))
   await first.wait(() => first.received.filter((m) => m.type === 'sync').length >= 2)
   assert.equal((await admin(`/specs/${spec.id}`)).body, second.doc.getText('content').toString())
-  await admin(`/developments/${dev.id}/apply`, 'POST')
+  const implementation = await admin(`/developments/${dev.id}/apply`, 'POST')
+  assert.equal(implementation.status, 'in_progress')
+  await admin(`/developments/${dev.id}/apply`, 'POST', undefined, 409)
   let state = await admin(`/developments/${dev.id}`)
   assert.ok(state.specs[0].updated <= state.specs[0].applied)
   first.doc.getText('content').insert(0, 'A\n')
@@ -215,6 +217,10 @@ try {
   assert.equal(first.doc.getText('content').toString(), second.doc.getText('content').toString())
   state = await admin(`/developments/${dev.id}`)
   assert.ok(state.specs[0].updated > state.specs[0].applied)
+  assert.equal(
+    (await admin(`/implementations/${implementation.id}`)).specs[0].body,
+    '# 仕様書\n共同編集 🙂\n',
+  )
   const groupedHistory = await admin(`/specs/${spec.id}/history`)
   assert.ok(groupedHistory.some((revision) => revision.patches?.length))
   const beforeCursor = await admin(`/specs/${spec.id}`)
@@ -235,6 +241,83 @@ try {
   const asset = await admin(`/specs/${spec.id}/assets`, 'POST', form)
   assert.equal((await admin(`/assets/${asset.id}`)).headers.get('content-type'), 'image/png')
   await admin(`/assets/${asset.id}`, 'DELETE')
+  const registration = await admin(`/developments/${dev.id}/workers`, 'POST', {
+    name: '検証ワーカー',
+  })
+  async function worker(path, method = 'GET', body, expected = 200) {
+    const response = await fetch(`${base}/api${path}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${registration.api_key}`,
+        Origin: base,
+        'Content-Type': 'application/json',
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(timeout),
+    })
+    assert.equal(response.status, expected, `${method} ${path}: ${await response.clone().text()}`)
+    return response.headers.get('content-type')?.includes('application/json')
+      ? response.json()
+      : response
+  }
+  assert.equal((await worker('/worker/development')).id, dev.id)
+  assert.equal(
+    (await worker(`/worker/specs/${spec.id}`)).body,
+    first.doc.getText('content').toString(),
+  )
+  const unrelated = await admin(`/projects/${project.id}/specs`, 'POST')
+  await worker(`/worker/specs/${unrelated.id}`, 'GET', undefined, 403)
+  const details = await admin(`/developments/${dev.id}`)
+  assert.equal(details.workers[0].api_key, undefined)
+  assert.equal(details.workers[0].key_hash, undefined)
+  const requestBody = {
+    title: 'レビュー依頼',
+    body: '# 確認してください',
+    attachments: [{ name: '資料.txt', data: Buffer.from('添付資料').toString('base64') }],
+  }
+  const request = await worker(`/implementations/${implementation.id}/reviews`, 'POST', requestBody)
+  let review = await admin(`/reviews/${request.id}`)
+  assert.equal(review.status, 'open')
+  assert.equal(await (await admin(`/review-files/${review.attachments[0].id}`)).text(), '添付資料')
+  assert.ok((await admin(`/projects/${project.id}`)).reviews.some((r) => r.id === request.id))
+  await worker(`/reviews/${request.id}/comments`, 'POST', { body: 'OK', decision: 'approved' }, 403)
+  await admin(`/reviews/${request.id}/comments`, 'POST', {
+    body: '修正をお願いします',
+    decision: 'changes_requested',
+    attachments: [{ name: '回答.txt', data: 'YWJj' }],
+  })
+  review = await admin(`/reviews/${request.id}`)
+  assert.equal(review.status, 'closed')
+  assert.equal(review.comments[0].decision, 'changes_requested')
+  assert.equal(review.attachments.length, 2)
+  assert.equal((await admin(`/implementations/${implementation.id}`)).status, 'in_progress')
+  const approved = await admin(`/implementations/${implementation.id}/reviews`, 'POST', {
+    title: '再レビュー',
+    body: '修正しました',
+  })
+  await admin(`/reviews/${approved.id}/comments`, 'POST', {
+    body: '承認します',
+    decision: 'approved',
+  })
+  const waiting = await worker(`/implementations/${implementation.id}/reviews`, 'POST', {
+    title: '追加確認',
+    body: '',
+  })
+  // The route must allow the JSON/Base64 overhead as well as the decoded limits.
+  await worker(`/implementations/${implementation.id}/reviews`, 'POST', {
+    title: '本文と添付の上限確認',
+    body: 'x'.repeat(2 * 1024 * 1024),
+    attachments: [{ name: 'limit.bin', data: Buffer.alloc(5 * 1024 * 1024).toString('base64') }],
+  })
+  const beforeComplete = (await admin(`/developments/${dev.id}`)).specs[0].applied
+  await worker(`/implementations/${implementation.id}/complete`, 'POST')
+  assert.equal((await admin(`/reviews/${waiting.id}`)).status, 'closed')
+  assert.equal((await admin(`/developments/${dev.id}`)).specs[0].applied, beforeComplete)
+  const next = await admin(`/developments/${dev.id}/apply`, 'POST')
+  await admin(`/implementations/${next.id}/complete`, 'POST')
+  await admin(`/developments/${dev.id}/workers/${registration.id}`, 'DELETE')
+  await worker('/worker/development', 'GET', undefined, 401)
+  await admin(`/specs/${unrelated.id}`, 'DELETE')
   if (!skipMail) {
     const invitedEmail = `member-${suffix}@example.test`
     await admin('/admin/invite', 'POST', { email: invitedEmail })
@@ -312,7 +395,7 @@ try {
   await first.wait(first.isClosed)
   await second.wait(second.isClosed)
   console.log(
-    'PASS: 認証・Origin・共同編集（同時変更含む）・永続化・履歴集約・文字作者情報・カーソル共有・開発反映・画像・改名と日時維持・参照元表示・参照解除・削除・管理者保護・SPA配信',
+    'PASS: 認証・Origin・共同編集（同時変更含む）・永続化・履歴集約・文字作者情報・カーソル共有・実装開始/完了・開始時仕様の保持・ワーカー認証/失効・レビュー/添付・画像・改名と日時維持・参照元表示・参照解除・削除・管理者保護・SPA配信',
   )
   console.log(
     skipMail

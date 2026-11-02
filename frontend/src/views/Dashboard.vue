@@ -17,6 +17,7 @@ import {
 import Modal from '../components/Modal.vue'
 import Pager from '../components/Pager.vue'
 import ContextMenu from '../components/ContextMenu.vue'
+import WorkflowLists from '../components/WorkflowLists.vue'
 import { projectBreadcrumbs, usePageBreadcrumbs } from '../navigation'
 const route = useRoute(),
   router = useRouter()
@@ -36,6 +37,12 @@ const specPage = ref(1),
   pickerPage = ref(1),
   presence = ref<Record<string, User[]>>({})
 const isNew = computed(() => route.path.endsWith('/new-development'))
+const activeImplementation = computed(() =>
+  development.value?.implementations.find((item) => item.status === 'in_progress'),
+)
+const workerName = ref(''),
+  workerKey = ref(''),
+  revokeWorker = ref<{ id: string; name: string }>()
 type Target = { kind: 'spec' | 'development' | 'reference'; id: string; name: string }
 const target = ref<Target>(),
   newName = ref(''),
@@ -192,8 +199,26 @@ async function addSpecs() {
 }
 async function apply() {
   await action(async () => {
-    await api(`/developments/${development.value!.id}/apply`, 'POST')
+    const implementation = await api(`/developments/${development.value!.id}/apply`, 'POST')
     modal.value = ''
+    await router.push(`/implementations/${implementation.id}`)
+  })
+}
+async function createWorker() {
+  await action(async () => {
+    const worker = await api(`/developments/${development.value!.id}/workers`, 'POST', {
+      name: workerName.value,
+    })
+    workerKey.value = worker.api_key
+    modal.value = 'worker-key'
+    await load()
+  })
+}
+async function revoke() {
+  await action(async () => {
+    await api(`/developments/${development.value!.id}/workers/${revokeWorker.value!.id}`, 'DELETE')
+    modal.value = ''
+    revokeWorker.value = undefined
     await load()
   })
 }
@@ -424,12 +449,14 @@ async function deleteTarget() {
               "
               ><div v-if="development" class="card-top">
                 <span class="badge" :class="{ danger: stale(s) }">{{
-                  stale(s) ? '変更あり・未反映' : '反映済み'
+                  stale(s) ? '次回の反映対象' : '反映開始済み'
                 }}</span>
               </div>
               <h3>{{ s.title }}</h3>
               <small>更新 {{ date(s.updated) }}</small
-              ><small v-if="development">最終反映 {{ date(s.applied) }}</small>
+              ><small v-if="development"
+                >最終反映開始 {{ s.applied ? date(s.applied) : '未開始' }}</small
+              >
               <div v-else class="editors">
                 <span v-for="u in presence[s.id] || []" :key="u.id" :title="u.name"
                   ><img :src="`/api/users/${u.id}/avatar`" alt="" />{{ u.name }}</span
@@ -445,10 +472,14 @@ async function deleteTarget() {
         </section>
         <div v-if="development" class="action-bar">
           <p>
-            未反映 <strong>{{ development.specs.filter(stale).length }}</strong> 件
-            <small>※実際の実装完了後に反映済みにしてください。</small>
+            次回の反映対象 <strong>{{ development.specs.filter(stale).length }}</strong> 件
+            <small v-if="activeImplementation"
+              >進行中の実装を完了すると、次の反映作業を開始できます。</small
+            >
           </p>
-          <button :disabled="busy" @click="modal = 'apply'">✓ 仕様の適用</button>
+          <button :disabled="busy || !!activeImplementation" @click="modal = 'apply'">
+            仕様書の反映を開始
+          </button>
         </div>
         <section v-else id="developments" class="developments-section">
           <div class="section-heading">
@@ -481,8 +512,43 @@ async function deleteTarget() {
             >
           </div>
           <p v-if="!project.developments.length" class="empty compact">開発はありません。</p>
-          <Pager v-model="devPage" :count="project.developments.length" /></section
-      ></template>
+          <Pager v-model="devPage" :count="project.developments.length" />
+        </section>
+        <WorkflowLists
+          :implementations="development?.implementations || project.implementations"
+          :reviews="development?.reviews || project.reviews"
+          :show-development="!development"
+          :show-completed="!!development"
+        />
+        <section v-if="development" class="workflow-section">
+          <div class="section-heading">
+            <h2>登録済みのワーカー</h2>
+            <button
+              class="secondary"
+              :disabled="busy"
+              @click="((workerName = ''), (workerKey = ''), (modal = 'worker'))"
+            >
+              ワーカーを登録
+            </button>
+          </div>
+          <ul class="workflow-list worker-list">
+            <li v-for="worker in development.workers" :key="worker.id">
+              <span>{{ worker.name }} · {{ worker.revoked ? '無効' : '有効' }}</span
+              ><button
+                v-if="!worker.revoked"
+                class="secondary"
+                :disabled="busy"
+                @click="((revokeWorker = worker), (modal = 'worker-revoke'))"
+              >
+                APIキーを無効化
+              </button>
+            </li>
+          </ul>
+          <p v-if="!development.workers.length" class="empty compact">
+            登録済みのワーカーはありません。
+          </p>
+        </section>
+      </template>
     </main>
   </div>
   <Modal v-if="modal === 'project'" title="プロジェクトを作成" @close="modal = ''"
@@ -523,11 +589,52 @@ async function deleteTarget() {
       </button>
     </form></Modal
   >
-  <Modal v-if="modal === 'apply'" title="仕様を反映済みにする" @close="modal = ''"
+  <Modal v-if="modal === 'apply'" title="仕様書の反映を開始" @close="!busy && (modal = '')"
     ><p>
-      この開発のすべての仕様書について、現在のバージョンを反映済みとして記録します。実際の開発への反映は完了していますか？
+      現在の仕様書を対象として、進行中の実装を作成します。これは実装の完了ではなく、反映作業の開始です。
     </p>
-    <button class="full" :disabled="busy" @click="apply">反映済みとして記録</button></Modal
+    <button class="full" :disabled="busy || !!activeImplementation" @click="apply">
+      反映作業を開始
+    </button></Modal
+  >
+  <Modal v-if="modal === 'worker'" title="ワーカーを登録" @close="!busy && (modal = '')"
+    ><form @submit.prevent="createWorker">
+      <label
+        >ワーカー名<input
+          v-model="workerName"
+          required
+          :maxlength="MAX_NAME_LENGTH"
+          :disabled="busy"
+      /></label>
+      <p>APIキーはこの開発の仕様書の参照、レビュー要求、実装の完了に使用できます。</p>
+      <button class="full" :disabled="busy || !workerName.trim()">登録してAPIキーを発行</button>
+    </form></Modal
+  >
+  <Modal
+    v-if="modal === 'worker-key'"
+    title="ワーカーのAPIキー"
+    @close="((workerKey = ''), (modal = ''))"
+    ><p>このキーは再表示できません。安全な場所に保存してください。</p>
+    <label
+      >APIキー<input
+        :value="workerKey"
+        readonly
+        autocomplete="off"
+        spellcheck="false"
+        @focus="($event.target as HTMLInputElement).select()"
+    /></label>
+    <p>
+      Authorization: Bearer &lt;APIキー&gt; を付けて GET /api/worker/development
+      にアクセスできます。
+    </p>
+    <button class="full" @click="((workerKey = ''), (modal = ''))">閉じる</button></Modal
+  >
+  <Modal
+    v-if="modal === 'worker-revoke' && revokeWorker"
+    title="APIキーを無効化"
+    @close="!busy && (modal = '')"
+    ><p>「{{ revokeWorker.name }}」のAPIキーを無効化します。この操作は取り消せません。</p>
+    <button class="danger-button full" :disabled="busy" @click="revoke">無効化する</button></Modal
   >
   <ContextMenu
     v-if="context"
@@ -559,7 +666,9 @@ async function deleteTarget() {
       「{{ target.name }}」への参照を削除します。仕様書本体は削除されません。
     </p>
     <p v-else-if="target.kind === 'development'">
-      開発「{{ target.name }}」を削除します。仕様書本体は削除されません。
+      開発「{{
+        target.name
+      }}」と、その実装・レビュー・ワーカーを削除します。ワーカーのAPIキーは使えなくなります。仕様書本体は削除されません。
     </p>
     <p v-else>仕様書「{{ target.name }}」と編集履歴・添付画像を削除します。元に戻せません。</p>
     <p v-if="checkingReferences" role="status">参照情報を確認中…</p>
