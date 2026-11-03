@@ -278,6 +278,35 @@ test('real child commands receive JSON and per-key environment; server text is n
   }
 })
 
+test('review decisions are exported to child commands; non-review and unknown results are empty', async () => {
+  await mkdir('.cache', { recursive: true })
+  const temporary = await mkdtemp(resolve('.cache/decision-'))
+  try {
+    const command =
+      "require('node:fs').writeFileSync('decision.txt',process.env.SPECDESK_REVIEW_DECISION)"
+    const w = {
+      ...worker(),
+      cwd: temporary,
+      shell: [process.execPath, '-e'],
+      handlers: { on_implementation: command, on_review_comment: command },
+    }
+    for (const decision of ['approved', 'changes_requested']) {
+      await executeHook(w, { ...event(1, 'review_comment_created'), decision }, signal())
+      assert.equal(await readFile(join(temporary, 'decision.txt'), 'utf8'), decision)
+    }
+    for (const input of [
+      event(1),
+      { ...event(1), decision: 'approved' },
+      { ...event(1, 'review_comment_created'), decision: 'unknown' },
+    ]) {
+      await executeHook(w, input, signal())
+      assert.equal(await readFile(join(temporary, 'decision.txt'), 'utf8'), '')
+    }
+  } finally {
+    await rm(temporary, { recursive: true, force: true })
+  }
+})
+
 test('the platform default shell supports successful and failed commands', async () => {
   const w = worker()
   await executeHook({ ...w, handlers: { on_implementation: 'exit 0' } }, event(1), signal())

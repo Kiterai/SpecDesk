@@ -57,7 +57,7 @@ const directory = await mkdtemp(resolve('.cache/worker-smoke-'))
 const configFile = join(directory, 'config.json')
 const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url))
 const command =
-  "const fs=require('node:fs');const event=JSON.parse(fs.readFileSync(0,'utf8'));fs.appendFileSync('runs.jsonl',JSON.stringify({worker:process.env.SPECDESK_WORKER_NAME,event})+'\\n')"
+  "const fs=require('node:fs');const event=JSON.parse(fs.readFileSync(0,'utf8'));fs.appendFileSync('runs.jsonl',JSON.stringify({worker:process.env.SPECDESK_WORKER_NAME,decision:process.env.SPECDESK_REVIEW_DECISION,event})+'\\n')"
 const config = {
   workers: entries.map((entry) => ({
     name: entry.name,
@@ -115,6 +115,7 @@ const runs = async () =>
 try {
   await run()
   assert.deepEqual((await runs()).map((row) => row.worker).sort(), ['first', 'second'])
+  assert((await runs()).every((row) => row.decision === ''))
   await run()
   assert.equal((await runs()).length, 2)
   const first = entries[0],
@@ -149,6 +150,7 @@ try {
   await run()
   assert.equal((await runs()).at(-1).event.type, 'review_comment_created')
   assert.equal((await runs()).at(-1).worker, 'first')
+  assert.equal((await runs()).at(-1).decision, 'approved')
   const review2 = await api(
     `/implementations/${first.implementation.id}/reviews`,
     'POST',
@@ -167,6 +169,7 @@ try {
   config.workers[0].on_review_comment = command
   await run()
   assert.equal((await runs()).length, 5)
+  assert.equal((await runs()).at(-1).decision, 'changes_requested')
   await run()
   assert.equal((await runs()).length, 5)
   // Run the actual resident loop against HTTP, then create an implementation

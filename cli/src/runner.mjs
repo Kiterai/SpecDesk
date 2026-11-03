@@ -106,6 +106,11 @@ export function executeHook(worker, event, signal) {
       SPECDESK_IMPLEMENTATION_ID: event.implementation_id,
       SPECDESK_REVIEW_ID: event.review_id ?? '',
       SPECDESK_COMMENT_ID: event.comment_id ?? '',
+      SPECDESK_REVIEW_DECISION:
+        event.type === 'review_comment_created' &&
+        ['approved', 'changes_requested'].includes(event.decision)
+          ? event.decision
+          : '',
     }
     // Only the locally configured command enters the shell. Server values are
     // separate environment variables and JSON on stdin, never interpolated here.

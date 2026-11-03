@@ -75,6 +75,7 @@ JSON形式です。複数のキーを指定でき、それぞれのコマンド�
 | `SPECDESK_DEVELOPMENT_ID` | 対象の開発ID |
 | `SPECDESK_IMPLEMENTATION_ID` | 対象の実装ID |
 | `SPECDESK_REVIEW_ID` / `SPECDESK_COMMENT_ID` | レビュー／回答ID。実装開始時は空文字 |
+| `SPECDESK_REVIEW_DECISION` | レビュー結果。承認は `approved`、差し戻しは `changes_requested`。実装開始時・結果不明時は空文字 |
 
 レビューイベントは承認／差し戻しの判定 `decision` もJSONに含みます。本文や添付はイベントに含めません。必要に応じてコマンド側から `GET /api/reviews/{review_id}`、`GET /api/implementations/{implementation_id}`、`GET /api/implementations/{implementation_id}/diff` をそのキーで取得してください。実装対象は実装開始時に保存した仕様です。
 
