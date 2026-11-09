@@ -669,6 +669,9 @@ a:focus-visible {
 .editing-label {
   font-size: 9px;
 }
+#provisional-specifications {
+  margin-top: var(--card-gap);
+}
 .developments-section {
   margin-top: 48px;
   padding-top: 30px;
