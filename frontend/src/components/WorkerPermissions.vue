@@ -10,6 +10,6 @@ const permissions = defineModel<WorkerPermission[]>({ required: true })
       ><input v-model="permissions" type="checkbox" value="review" />review：レビューを要求</label
     ><label
       ><input v-model="permissions" type="checkbox" value="complete" />complete：実装を完了</label
-    ><small class="muted">未選択の場合は読み取り専用です。</small>
+    ><small class="muted">参照と暫定仕様書の編集は常に可能です。</small>
   </fieldset>
 </template>

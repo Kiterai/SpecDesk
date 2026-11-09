@@ -44,6 +44,7 @@ pub(super) async fn spec_delete(
         let mut db = app.db();
         let tx = db.transaction()?;
         spec_project(&tx, &sid, &user)?;
+        provisional::writable(&tx, &sid)?;
         let developments = references(&tx, &sid)?;
         if !developments.is_empty() {
             return Ok((StatusCode::CONFLICT, Json(json!({"error":"開発から参照されている仕様書は削除できません", "developments":developments}))).into_response());

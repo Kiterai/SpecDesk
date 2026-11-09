@@ -199,13 +199,13 @@ async fn tool_catalog_exposes_only_scoped_worker_operations() {
     let f = fixture();
     let (_, row) = send(&f, json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).await;
     let tools = row["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 10);
+    assert_eq!(tools.len(), 18);
     let (_, meta) = send(
         &f,
         json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"_meta":{"trace":"test"}}}),
     )
     .await;
-    assert_eq!(meta["result"]["tools"].as_array().unwrap().len(), 10);
+    assert_eq!(meta["result"]["tools"].as_array().unwrap().len(), 18);
     for forbidden in [
         "start_implementation",
         "approve_review",
@@ -228,6 +228,87 @@ async fn tool_catalog_exposes_only_scoped_worker_operations() {
     assert_eq!(
         serde_json::from_str::<Value>(text).unwrap(),
         row["result"]["structuredContent"]
+    );
+}
+
+#[tokio::test]
+async fn provisional_mcp_crud_is_scoped_audited_and_available_without_review_or_complete() {
+    let f = fixture();
+    f.app
+        .db()
+        .execute("UPDATE workers SET permissions='[]' WHERE id='w'", [])
+        .unwrap();
+    let created = invoke(
+        &f,
+        "create_provisional_spec",
+        json!({"title":"draft","body":"first"}),
+    )
+    .await;
+    assert_eq!(created["result"]["isError"], false);
+    let row = &created["result"]["structuredContent"];
+    let sid = row["id"].as_str().unwrap();
+    assert_eq!(row["body"], "first");
+    assert_eq!(
+        invoke(&f, "list_provisional_specs", json!({})).await["result"]["structuredContent"][0]["id"],
+        sid
+    );
+    let updated = invoke(
+        &f,
+        "update_provisional_spec",
+        json!({"spec_id":sid,"expected_updated":row["updated"],"body":"second","title":"renamed"}),
+    )
+    .await;
+    assert_eq!(updated["result"]["isError"], false);
+    let next = &updated["result"]["structuredContent"];
+    assert_eq!(next["title"], "renamed");
+    assert_eq!(next["body"], "second");
+    assert_eq!(
+        invoke(
+            &f,
+            "update_provisional_spec",
+            json!({"spec_id":sid,"expected_updated":row["updated"],"body":"stale"})
+        )
+        .await["result"]["structuredContent"]["status"],
+        409
+    );
+    assert_eq!(
+        invoke(&f, "get_provisional_spec", json!({"spec_id":"other-s"})).await["result"]["structuredContent"]
+            ["status"],
+        403
+    );
+    assert_eq!(
+        invoke(&f, "get_provisional_spec_history", json!({"spec_id":"s"})).await["result"]["structuredContent"]
+            ["status"],
+        403
+    );
+    let history = invoke(&f, "get_provisional_spec_history", json!({"spec_id":sid})).await;
+    assert!(
+        history["result"]["structuredContent"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["user_name"] == "agent")
+    );
+    let ending = invoke(
+        &f,
+        "get_implementation_completion_diff",
+        json!({"implementation_id":"i"}),
+    )
+    .await;
+    assert_eq!(ending["result"]["structuredContent"]["status"], 409);
+    assert_eq!(
+        invoke(
+            &f,
+            "delete_provisional_spec",
+            json!({"spec_id":sid,"expected_updated":next["updated"]})
+        )
+        .await["result"]["isError"],
+        false
+    );
+    assert_eq!(
+        invoke(&f, "get_provisional_spec", json!({"spec_id":sid})).await["result"]["structuredContent"]
+            ["status"],
+        403
     );
 }
 

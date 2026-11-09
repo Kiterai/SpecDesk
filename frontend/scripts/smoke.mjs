@@ -319,7 +319,7 @@ try {
   })
   assert.equal(initialized.result.protocolVersion, '2025-11-25')
   await mcp('notifications/initialized', {}, 202, true)
-  assert.equal((await mcp('tools/list')).result.tools.length, 10)
+  assert.equal((await mcp('tools/list')).result.tools.length, 18)
   assert.equal((await tool('get_development')).structuredContent.id, dev.id)
   const initialDiff = await worker(`/implementations/${implementation.id}/diff`)
   assert.equal(initialDiff.initial, true)

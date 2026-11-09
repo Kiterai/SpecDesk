@@ -10,6 +10,7 @@ struct SpecSnapshot {
     title: String,
     body: String,
     updated: i64,
+    provisional: bool,
 }
 #[derive(Serialize, PartialEq)]
 struct AssetSnapshot {
@@ -22,7 +23,15 @@ struct Snapshot {
     assets: BTreeMap<String, AssetSnapshot>,
 }
 fn snapshot(db: &Connection, iid: &str) -> AppResult<Snapshot> {
-    let mut statement = db.prepare("SELECT spec_id,title,body,updated FROM implementation_specs WHERE implementation_id=? ORDER BY spec_id")?;
+    phase_snapshot(db, iid, false)
+}
+fn phase_snapshot(db: &Connection, iid: &str, end: bool) -> AppResult<Snapshot> {
+    let query = if end {
+        "SELECT spec_id,title,body,updated,1 FROM implementation_end_specs WHERE implementation_id=? ORDER BY spec_id"
+    } else {
+        "SELECT s.spec_id,s.title,s.body,s.updated,EXISTS(SELECT 1 FROM implementation_provisional p WHERE p.implementation_id=s.implementation_id AND p.spec_id=s.spec_id) FROM implementation_specs s WHERE s.implementation_id=? ORDER BY s.spec_id"
+    };
+    let mut statement = db.prepare(query)?;
     let specs = statement
         .query_map([iid], |r| {
             let spec = SpecSnapshot {
@@ -30,11 +39,12 @@ fn snapshot(db: &Connection, iid: &str) -> AppResult<Snapshot> {
                 title: r.get(1)?,
                 body: r.get(2)?,
                 updated: r.get(3)?,
+                provisional: r.get(4)?,
             };
             Ok((spec.id.clone(), spec))
         })?
         .collect::<Result<BTreeMap<_, _>, _>>()?;
-    let mut statement = db.prepare("SELECT asset_id,name,bytes FROM implementation_assets WHERE implementation_id=? ORDER BY asset_id")?;
+    let mut statement = db.prepare(if end {"SELECT asset_id,name,bytes FROM implementation_end_assets WHERE implementation_id=? ORDER BY asset_id"} else {"SELECT asset_id,name,bytes FROM implementation_assets WHERE implementation_id=? ORDER BY asset_id"})?;
     let assets = statement
         .query_map([iid], |r| {
             let aid: String = r.get(0)?;
@@ -44,7 +54,11 @@ fn snapshot(db: &Connection, iid: &str) -> AppResult<Snapshot> {
                 AssetSnapshot {
                     name: r.get(1)?,
                     sha256: format!("{:x}", Sha256::digest(&bytes)),
-                    url: format!("/api/implementations/{iid}/assets/{aid}"),
+                    url: if end {
+                        format!("/api/implementations/{iid}/end-assets/{aid}")
+                    } else {
+                        format!("/api/implementations/{iid}/assets/{aid}")
+                    },
                 },
             ))
         })?
@@ -230,7 +244,7 @@ fn compare(previous: Option<Snapshot>, current: Snapshot) -> (Vec<Value>, Vec<Va
         } else {
             "modified"
         };
-        specs.push(json!({"spec_id":sid,"change":change,"previous":old,"current":new,"unified_diff":diff,"diff_mode":if fallback {"bounded_replacement"} else {"line"}}));
+        specs.push(json!({"spec_id":sid,"provisional":new.or(old).is_some_and(|s|s.provisional),"change":change,"previous":old,"current":new,"unified_diff":diff,"diff_mode":if fallback {"bounded_replacement"} else {"line"}}));
     }
     let keys: BTreeSet<_> = before.assets.keys().chain(current.assets.keys()).collect();
     let mut assets = Vec::new();
@@ -284,6 +298,73 @@ pub(crate) async fn implementation_diff(
     Ok(Json(
         json!({"implementation_id":iid,"previous_implementation_id":previous_id,"started":started,"previous_started":previous_started,"initial":previous_id.is_none(),"specs":specs,"assets":assets}),
     ))
+}
+
+pub(crate) async fn completion_diff(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(iid): Path<String>,
+) -> AppResult<Json<Value>> {
+    let did = implementation_dev(&app.db(), &iid)?;
+    actor(&app, &headers, &did)?;
+    let (before, after, started, completed) = {
+        let db = app.db();
+        let captured: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM implementation_end_capture WHERE implementation_id=?)",
+            [&iid],
+            |r| r.get(0),
+        )?;
+        if !captured {
+            return Err(conflict("完了時点の暫定仕様書は記録されていません"));
+        }
+        let (started, completed): (i64, i64) = db.query_row(
+            "SELECT started,completed FROM implementations WHERE id=?",
+            [&iid],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let mut before = snapshot(&db, &iid)?;
+        before.specs.retain(|_, s| s.provisional);
+        let ids = list(
+            &db,
+            "SELECT asset_id FROM implementation_provisional_assets WHERE implementation_id=?",
+            &[&iid],
+        )?;
+        before
+            .assets
+            .retain(|id, _| ids.iter().any(|r| r["asset_id"] == *id));
+        (before, phase_snapshot(&db, &iid, true)?, started, completed)
+    };
+    let (specs, assets) = tokio::task::spawn_blocking(move || compare(Some(before), after))
+        .await
+        .map_err(|_| bad("diffの生成に失敗しました"))?;
+    Ok(Json(
+        json!({"implementation_id":iid,"previous_implementation_id":iid,"initial":false,"started":completed,"previous_started":started,"specs":specs,"assets":assets}),
+    ))
+}
+pub(crate) async fn end_asset(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path((iid, aid)): Path<(String, String)>,
+) -> AppResult<Response> {
+    let did = implementation_dev(&app.db(), &iid)?;
+    actor(&app, &headers, &did)?;
+    let bytes: Vec<u8> = app
+        .db()
+        .query_row(
+            "SELECT bytes FROM implementation_end_assets WHERE implementation_id=? AND asset_id=?",
+            params![iid, aid],
+            |r| r.get(0),
+        )
+        .optional()?
+        .ok_or(missing())?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "image/png"),
+            (header::CACHE_CONTROL, "private, no-store"),
+        ],
+        bytes,
+    )
+        .into_response())
 }
 
 #[cfg(test)]

@@ -330,6 +330,405 @@ fn fixture() -> Fixture {
         outsider: headers("outsider"),
     }
 }
+
+async fn draft(f: &Fixture, h: &HeaderMap, title: &str, body: &str) -> Value {
+    provisional::worker_create(
+        State(f.app.clone()),
+        h.clone(),
+        Json(json!({"title":title,"body":body})),
+    )
+    .await
+    .unwrap()
+    .0
+}
+async fn update_draft(f: &Fixture, h: &HeaderMap, row: &Value, body: &str) -> Value {
+    provisional::worker_update(
+        State(f.app.clone()),
+        h.clone(),
+        Path(row["id"].as_str().unwrap().into()),
+        Json(json!({"expected_updated":row["updated"],"body":body})),
+    )
+    .await
+    .unwrap()
+    .0
+}
+#[tokio::test]
+async fn provisional_workers_keep_history_and_unchanged_character_authorship_and_reject_stale_writes()
+ {
+    let f = fixture();
+    let (_, h) = register(&f).await;
+    // Baseline capability does not require review/complete permissions.
+    f.app
+        .db()
+        .execute("UPDATE workers SET permissions='[]'", [])
+        .unwrap();
+    let row = draft(&f, &h, "暫定", "unchanged 🙂\nold\n").await;
+    let sid = row["id"].as_str().unwrap().to_owned();
+    let before = collaboration::initial_state(&f.app, &sid).unwrap();
+    let next = update_draft(&f, &h, &row, "unchanged 🙂\nnew\n").await;
+    assert!(next["updated"].as_i64() > row["updated"].as_i64());
+    let after = collaboration::initial_state(&f.app, &sid).unwrap();
+    let old = LoroDoc::new();
+    old.import(&STANDARD.decode(before["data"].as_str().unwrap()).unwrap())
+        .unwrap();
+    let new = LoroDoc::new();
+    new.import(&STANDARD.decode(after["data"].as_str().unwrap()).unwrap())
+        .unwrap();
+    // Loro's update diff retains the original IDs of unchanged characters.
+    assert_eq!(
+        old.get_text("content")
+            .get_cursor(0, loro::cursor::Side::Middle)
+            .unwrap()
+            .id,
+        new.get_text("content")
+            .get_cursor(0, loro::cursor::Side::Middle)
+            .unwrap()
+            .id
+    );
+    let history = provisional::worker_history(State(f.app.clone()), h.clone(), Path(sid.clone()))
+        .await
+        .unwrap()
+        .0;
+    assert!(history.as_array().unwrap().len() >= 3);
+    assert!(
+        history
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["user_name"] == "AI worker")
+    );
+    assert!(
+        history
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["body"] == "unchanged 🙂\nnew\n")
+    );
+    let error = provisional::worker_update(
+        State(f.app.clone()),
+        h.clone(),
+        Path(sid.clone()),
+        Json(json!({"expected_updated":row["updated"],"title":"stale","body":"overwrite"})),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.0, StatusCode::CONFLICT);
+    assert_eq!(
+        provisional::worker_get(State(f.app.clone()), h.clone(), Path(sid.clone()))
+            .await
+            .unwrap()
+            .0,
+        next
+    );
+    // Title/body must commit atomically when validation fails.
+    assert!(
+        provisional::worker_update(
+            State(f.app.clone()),
+            h.clone(),
+            Path(sid.clone()),
+            Json(json!({"expected_updated":next["updated"],"title":"changed","body":123}))
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(
+        provisional::worker_get(State(f.app.clone()), h.clone(), Path(sid.clone()))
+            .await
+            .unwrap()
+            .0,
+        next
+    );
+    assert!(
+        provisional::worker_delete(
+            State(f.app.clone()),
+            h.clone(),
+            Path(sid.clone()),
+            Json(json!({"expected_updated":row["updated"]}))
+        )
+        .await
+        .is_err()
+    );
+    let _ = provisional::worker_delete(
+        State(f.app.clone()),
+        h,
+        Path(sid.clone()),
+        Json(json!({"expected_updated":next["updated"]})),
+    )
+    .await
+    .unwrap();
+    assert!(collaboration::initial_state(&f.app, &sid).is_err());
+    assert_eq!(
+        f.app
+            .db()
+            .query_row(
+                "SELECT count(*) FROM revisions WHERE spec_id=?",
+                [sid],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+        0
+    );
+}
+
+#[tokio::test]
+async fn provisional_user_lock_covers_existing_editors_titles_deletion_and_reference_injection() {
+    let f = fixture();
+    let (_, h) = register(&f).await;
+    let row = draft(&f, &h, "draft", "body").await;
+    let sid = row["id"].as_str().unwrap().to_owned();
+    let user = current(&f.app, &f.member).unwrap();
+    assert!(
+        project(State(f.app.clone()), f.member.clone(), Path("p".into()))
+            .await
+            .unwrap()
+            .0["specs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s["id"] != sid)
+    );
+    assert!(add_specs(&f.app.db(), "other", "p", &json!({"specs":[sid]})).is_err());
+    let doc = LoroDoc::new();
+    let snapshot: Vec<u8> = f
+        .app
+        .db()
+        .query_row("SELECT snapshot FROM specs WHERE id=?", [&sid], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    doc.import(&snapshot).unwrap();
+    doc.get_text("content").insert(4, " before").unwrap();
+    collaboration::merge(
+        &f.app,
+        &sid,
+        &user,
+        &STANDARD.encode(doc.export(ExportMode::Snapshot).unwrap()),
+    )
+    .unwrap();
+    let iid = begin(&f).await;
+    assert!(
+        spec(State(f.app.clone()), f.member.clone(), Path(sid.clone()))
+            .await
+            .unwrap()
+            .0["read_only"]
+            .as_bool()
+            .unwrap()
+    );
+    assert_eq!(
+        spec_title(
+            State(f.app.clone()),
+            f.member.clone(),
+            Path(sid.clone()),
+            Json(json!({"title":"blocked"}))
+        )
+        .await
+        .unwrap_err()
+        .0,
+        StatusCode::CONFLICT
+    );
+    assert!(
+        operations::spec_delete(State(f.app.clone()), f.member.clone(), Path(sid.clone()))
+            .await
+            .is_err()
+    );
+    assert!(
+        provisional::user_create(State(f.app.clone()), f.member.clone(), Path("d".into()))
+            .await
+            .is_err()
+    );
+    doc.get_text("content").insert(0, "blocked").unwrap();
+    assert_eq!(
+        collaboration::merge(
+            &f.app,
+            &sid,
+            &user,
+            &STANDARD.encode(doc.export(ExportMode::Snapshot).unwrap())
+        )
+        .unwrap_err()
+        .0,
+        StatusCode::CONFLICT
+    );
+    let live = provisional::worker_get(State(f.app.clone()), h.clone(), Path(sid.clone()))
+        .await
+        .unwrap()
+        .0;
+    let updated = update_draft(&f, &h, &live, "worker during implementation").await;
+    assert_eq!(updated["body"], "worker during implementation");
+    let other =
+        provisional::user_create(State(f.app.clone()), f.member.clone(), Path("other".into()))
+            .await
+            .unwrap()
+            .0;
+    assert!(
+        provisional::worker_get(
+            State(f.app.clone()),
+            h.clone(),
+            Path(other["id"].as_str().unwrap().into())
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        provisional::worker_get(State(f.app.clone()), h.clone(), Path("s".into()))
+            .await
+            .is_err()
+    );
+    let _ = complete(State(f.app.clone()), f.member.clone(), Path(iid))
+        .await
+        .unwrap();
+    let _ = spec_title(
+        State(f.app.clone()),
+        f.member.clone(),
+        Path(sid.clone()),
+        Json(json!({"title":"unlocked"})),
+    )
+    .await
+    .unwrap();
+    let wid = worker(&f.app, &h).unwrap().0;
+    let _ = worker_revoke(
+        State(f.app.clone()),
+        f.member.clone(),
+        Path(("d".into(), wid)),
+    )
+    .await
+    .unwrap();
+    assert!(
+        provisional::worker_get(State(f.app.clone()), h.clone(), Path(sid))
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn provisional_diffs_freeze_start_and_completion_including_added_removed_and_assets() {
+    let f = fixture();
+    let (_, h) = register(&f).await;
+    let row = draft(&f, &h, "draft", "start").await;
+    let removed = draft(&f, &h, "removed", "remove me").await;
+    let sid = row["id"].as_str().unwrap();
+    f.app
+        .db()
+        .execute(
+            "INSERT INTO assets VALUES('draft-image',?,'start.png',x'0102')",
+            [sid],
+        )
+        .unwrap();
+    let iid = begin(&f).await;
+    assert!(
+        completion_diff(State(f.app.clone()), h.clone(), Path(iid.clone()))
+            .await
+            .is_err()
+    );
+    let first = implementation_diff(State(f.app.clone()), h.clone(), Path(iid.clone()))
+        .await
+        .unwrap()
+        .0;
+    assert!(
+        first["specs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["spec_id"] == sid && s["provisional"] == true)
+    );
+    let updated = update_draft(&f, &h, &row, "finish").await;
+    let added = draft(&f, &h, "added during implementation", "new").await;
+    let _ = provisional::worker_delete(
+        State(f.app.clone()),
+        h.clone(),
+        Path(removed["id"].as_str().unwrap().into()),
+        Json(json!({"expected_updated":removed["updated"]})),
+    )
+    .await
+    .unwrap();
+    f.app
+        .db()
+        .execute(
+            "UPDATE assets SET name='finish.png',bytes=x'0304' WHERE id='draft-image'",
+            [],
+        )
+        .unwrap();
+    let _ = complete(State(f.app.clone()), f.member.clone(), Path(iid.clone()))
+        .await
+        .unwrap();
+    let ending = completion_diff(State(f.app.clone()), h.clone(), Path(iid.clone()))
+        .await
+        .unwrap()
+        .0;
+    let specs = ending["specs"].as_array().unwrap();
+    assert_eq!(specs.len(), 3);
+    assert!(specs.iter().all(|s| s["provisional"] == true));
+    assert!(specs.iter().any(|s| s["spec_id"] == sid
+        && s["previous"]["body"] == "start"
+        && s["current"]["body"] == "finish"));
+    assert!(
+        specs
+            .iter()
+            .any(|s| s["spec_id"] == removed["id"] && s["change"] == "removed")
+    );
+    assert!(
+        specs
+            .iter()
+            .any(|s| s["spec_id"] == added["id"] && s["change"] == "added")
+    );
+    assert_eq!(ending["assets"][0]["change"], "modified");
+    assert!(
+        ending["assets"][0]["current"]["url"]
+            .as_str()
+            .unwrap()
+            .contains("end-assets")
+    );
+    let _ = update_draft(&f, &h, &updated, "later").await;
+    f.app
+        .db()
+        .execute("DELETE FROM assets WHERE id='draft-image'", [])
+        .unwrap();
+    assert_eq!(
+        completion_diff(State(f.app.clone()), h.clone(), Path(iid.clone()))
+            .await
+            .unwrap()
+            .0,
+        ending
+    );
+    assert_eq!(
+        implementation_diff(State(f.app.clone()), h.clone(), Path(iid.clone()))
+            .await
+            .unwrap()
+            .0,
+        first
+    );
+    assert!(
+        end_asset(
+            State(f.app.clone()),
+            h.clone(),
+            Path((iid.clone(), "draft-image".into()))
+        )
+        .await
+        .is_ok()
+    );
+    assert!(
+        end_asset(
+            State(f.app.clone()),
+            f.outsider.clone(),
+            Path((iid.clone(), "draft-image".into()))
+        )
+        .await
+        .is_err()
+    );
+    let next = begin(&f).await;
+    let diff = implementation_diff(State(f.app.clone()), h, Path(next))
+        .await
+        .unwrap()
+        .0;
+    assert!(
+        diff["specs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["spec_id"] == sid
+                && s["previous"]["body"] == "start"
+                && s["current"]["body"] == "later")
+    );
+}
 async fn begin(f: &Fixture) -> String {
     start(State(f.app.clone()), f.member.clone(), Path("d".into()))
         .await
@@ -360,7 +759,7 @@ async fn register(f: &Fixture) -> (String, HeaderMap) {
 }
 
 #[tokio::test]
-async fn worker_permissions_default_to_read_only_and_change_without_reissuing_keys() {
+async fn worker_permissions_default_to_baseline_and_change_without_reissuing_keys() {
     let f = fixture();
     let iid = begin(&f).await;
     let created = worker_create(

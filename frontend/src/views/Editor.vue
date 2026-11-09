@@ -44,6 +44,8 @@ const route = useRoute(),
 const title = ref(''),
   projectId = ref(''),
   projectName = ref(''),
+  developmentId = ref<string>(),
+  readOnly = ref(false),
   unavailable = ref(''),
   titleEditing = ref(false),
   body = ref(''),
@@ -62,7 +64,13 @@ const editorHost = ref<HTMLElement>(),
   fileInput = ref<HTMLInputElement>()
 usePageBreadcrumbs(() =>
   projectId.value
-    ? projectBreadcrumbs({ id: projectId.value, name: projectName.value }, '仕様', title.value)
+    ? developmentId.value
+      ? [
+          ...projectBreadcrumbs({ id: projectId.value, name: projectName.value }, '開発'),
+          { label: '暫定仕様書', to: `/developments/${developmentId.value}` },
+          { label: title.value },
+        ]
+      : projectBreadcrumbs({ id: projectId.value, name: projectName.value }, '仕様', title.value)
     : [],
 )
 const rendered = computed(() =>
@@ -116,6 +124,7 @@ function hideCursor() {
   lastCursor = ''
 }
 function sendCursor(force = false) {
+  if (readOnly.value) return
   if (!view?.hasFocus || document.visibilityState === 'hidden') {
     hideCursor()
     return
@@ -150,6 +159,7 @@ function visibilityChanged() {
   else queueCursor()
 }
 function send(data: Uint8Array) {
+  if (readOnly.value) return
   const encoded = encodeBytes(data)
   if (socket?.readyState === WebSocket.OPEN && connected.value) {
     outstanding.add(encoded)
@@ -189,6 +199,12 @@ function connect() {
   ws.onmessage = (event) => {
     try {
       const message = JSON.parse(event.data)
+      if (message.type === 'access' && readOnly.value !== message.read_only) {
+        readOnly.value = message.read_only
+        pending.value = 0
+        window.location.reload()
+        return
+      }
       if (message.type === 'hello') clientId = message.client_id
       else if (message.type === 'cursors') {
         remoteCursors = message.cursors
@@ -283,12 +299,16 @@ onMounted(async () => {
     title.value = s.title
     projectId.value = s.project_id
     projectName.value = s.project_name
+    developmentId.value = s.development_id || undefined
+    readOnly.value = !!s.read_only
     assets.value = s.assets
     view = new EditorView({
       parent: editorHost.value,
       state: EditorState.create({
         extensions: [
           basicSetup,
+          EditorState.readOnly.of(readOnly.value),
+          EditorView.editable.of(!readOnly.value),
           markdown(),
           editorCollaboration(
             doc,
@@ -384,16 +404,19 @@ onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', visibilityChanged)
 })
 async function saveTitle() {
+  if (readOnly.value) return
   titleEditing.value = false
   await run(async () => {
     await api(`/specs/${sid}`, 'PUT', { title: title.value })
   })
 }
 function openImagePicker() {
+  if (readOnly.value) return
   fileInput.value?.click()
   contextMenu.value = undefined
 }
 async function upload(file: File) {
+  if (readOnly.value) return
   contextMenu.value = undefined
   await run(async () => {
     if (!ready.value) throw new Error('共同編集の接続をお待ちください')
@@ -407,6 +430,7 @@ async function upload(file: File) {
   })
 }
 async function removeAsset() {
+  if (readOnly.value) return
   await run(async () => {
     await api(`/assets/${deleteAsset.value!.id}`, 'DELETE')
     assets.value = assets.value.filter((a) => a.id !== deleteAsset.value!.id)
@@ -435,13 +459,13 @@ async function openHistory() {
         /><button
           v-else
           class="title-button"
-          :disabled="!!unavailable"
+          :disabled="!!unavailable || readOnly"
           @click="titleEditing = true"
         >
-          {{ title || '読み込み中…' }} <small>✎</small>
+          {{ title || '読み込み中…' }} <small v-if="!readOnly">✎</small>
         </button>
       </div>
-      <div class="editor-actions">
+      <div v-if="!readOnly" class="editor-actions">
         <div class="avatar-stack">
           <img
             v-for="u in editors"
@@ -465,14 +489,14 @@ async function openHistory() {
         </div>
       </div>
     </div>
-    <div class="editor-panes" :class="{ single: !preview }">
-      <div ref="editorHost" class="editor-host"></div>
-      <article v-if="preview" class="markdown-preview">
+    <div class="editor-panes" :class="{ single: !preview || readOnly }">
+      <div v-show="!readOnly" ref="editorHost" class="editor-host"></div>
+      <article v-if="preview || readOnly" class="markdown-preview">
         <span class="preview-label">プレビュー</span>
         <div v-html="rendered"></div>
       </article>
     </div>
-    <section class="attachments">
+    <section v-if="!readOnly" class="attachments">
       <div class="section-heading">
         <h3>
           添付ファイル <span class="count">{{ assets.length }}</span>

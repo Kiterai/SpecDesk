@@ -10,6 +10,7 @@ pub(super) use worker_access::{
 #[cfg(test)]
 mod tests;
 pub(super) use diff::implementation_diff;
+pub(super) use diff::{completion_diff, end_asset};
 
 const MAX_REVIEW_FILES: usize = 10;
 const MAX_REVIEW_BYTES: usize = 5 * 1024 * 1024;
@@ -125,7 +126,10 @@ pub(super) async fn start(
         ));
     }
     let latest: Option<i64> = tx.query_row("SELECT max(s.updated) FROM specs s JOIN development_specs ds ON ds.spec_id=s.id WHERE ds.development_id=?",[&did],|r|r.get(0))?;
-    let started = now().max(latest.ok_or(bad("仕様書が必要です"))?);
+    let provisional_updated: Option<i64> = tx.query_row("SELECT max(s.updated) FROM specs s JOIN provisional_specs p ON p.spec_id=s.id WHERE p.development_id=?",[&did],|r|r.get(0))?;
+    let started = now()
+        .max(latest.ok_or(bad("仕様書が必要です"))?)
+        .max(provisional_updated.unwrap_or(0));
     let iid = id();
     tx.execute(
         "INSERT INTO implementations VALUES(?,?,'in_progress',?,NULL,?,NULL)",
@@ -133,6 +137,10 @@ pub(super) async fn start(
     )?;
     tx.execute("INSERT INTO implementation_specs SELECT ?,s.id,s.title,s.body,s.updated FROM specs s JOIN development_specs ds ON ds.spec_id=s.id WHERE ds.development_id=?",params![iid,did])?;
     tx.execute("INSERT INTO implementation_assets SELECT ?,a.id,a.name,a.bytes FROM assets a JOIN development_specs ds ON ds.spec_id=a.spec_id WHERE ds.development_id=?",params![iid,did])?;
+    tx.execute("INSERT INTO implementation_specs SELECT ?,s.id,s.title,s.body,s.updated FROM specs s JOIN provisional_specs p ON p.spec_id=s.id WHERE p.development_id=?",params![iid,did])?;
+    tx.execute("INSERT INTO implementation_provisional SELECT ?,spec_id FROM provisional_specs WHERE development_id=?",params![iid,did])?;
+    tx.execute("INSERT INTO implementation_assets SELECT ?,a.id,a.name,a.bytes FROM assets a JOIN provisional_specs p ON p.spec_id=a.spec_id WHERE p.development_id=?",params![iid,did])?;
+    tx.execute("INSERT INTO implementation_provisional_assets SELECT ?,a.id FROM assets a JOIN provisional_specs p ON p.spec_id=a.spec_id WHERE p.development_id=?",params![iid,did])?;
     tx.execute(
         "UPDATE development_specs SET applied=? WHERE development_id=?",
         params![started, did],
@@ -143,6 +151,8 @@ pub(super) async fn start(
     )?;
     tx.execute("INSERT INTO worker_events(development_id,kind,entity_id,created) VALUES(?,'implementation_started',?,?)",params![did,iid,started])?;
     tx.commit()?;
+    drop(db);
+    provisional::notify_lock(&app, &did, true)?;
     Ok(Json(
         json!({"id":iid,"status":"in_progress","started":started}),
     ))
@@ -163,7 +173,7 @@ pub(super) async fn implementation(
     let row = rows.first_mut().ok_or(missing())?;
     row["specs"] = json!(list(
         &db,
-        "SELECT spec_id AS id,title,body,updated FROM implementation_specs WHERE implementation_id=? ORDER BY title,spec_id",
+        "SELECT s.spec_id AS id,s.title,s.body,s.updated,EXISTS(SELECT 1 FROM implementation_provisional p WHERE p.implementation_id=s.implementation_id AND p.spec_id=s.spec_id) AS provisional FROM implementation_specs s WHERE s.implementation_id=? ORDER BY title,spec_id",
         &[&iid]
     )?);
     row["assets"] = json!(list(
@@ -188,8 +198,12 @@ pub(super) async fn complete(
     let mut db = app.db();
     let tx = db.transaction()?;
     worker_access::authorize_operation(&tx, &headers, &did, worker_access::COMPLETE_PERMISSION)?;
-    let time = now();
+    let latest: Option<i64> = tx.query_row("SELECT max(s.updated) FROM specs s JOIN provisional_specs p ON p.spec_id=s.id WHERE p.development_id=?",[&did],|r|r.get(0))?;
+    let time = now().max(latest.unwrap_or(0));
     if tx.execute("UPDATE implementations SET status='completed',completed=max(started,?),completed_by=? WHERE id=? AND status='in_progress'",params![time,name,iid])? == 0 { return Err(conflict("この実装は完了しています")) }
+    tx.execute("INSERT INTO implementation_end_specs SELECT ?,s.id,s.title,s.body,s.updated FROM specs s JOIN provisional_specs p ON p.spec_id=s.id WHERE p.development_id=?",params![iid,did])?;
+    tx.execute("INSERT INTO implementation_end_assets SELECT ?,a.id,a.name,a.bytes FROM assets a JOIN provisional_specs p ON p.spec_id=a.spec_id WHERE p.development_id=?",params![iid,did])?;
+    tx.execute("INSERT INTO implementation_end_capture VALUES(?)", [&iid])?;
     tx.execute(
         "UPDATE review_requests SET status='closed' WHERE implementation_id=? AND status='open'",
         [&iid],
@@ -199,6 +213,8 @@ pub(super) async fn complete(
         params![time, did],
     )?;
     tx.commit()?;
+    drop(db);
+    provisional::notify_lock(&app, &did, false)?;
     Ok(Json(json!({"ok":true})))
 }
 pub(super) async fn worker_create(
@@ -255,6 +271,7 @@ pub(super) async fn worker_development(
     let row = rows.first_mut().ok_or(missing())?;
     row["worker_id"] = json!(wid);
     row["permissions"] = json!(permissions);
+    row["provisional_specs"] = json!(provisional::list_specs(&db, &did)?);
     row["specs"] = json!(list(
         &db,
         "SELECT s.id,s.title,s.body,s.updated,ds.applied FROM specs s JOIN development_specs ds ON ds.spec_id=s.id WHERE ds.development_id=? ORDER BY s.updated DESC,s.id",
@@ -294,7 +311,7 @@ pub(super) async fn worker_asset(
 ) -> AppResult<Response> {
     let (_, did, _) = worker(&app, &headers)?;
     let db = app.db();
-    let bytes: Vec<u8> = db.query_row("SELECT a.bytes FROM assets a JOIN development_specs ds ON ds.spec_id=a.spec_id WHERE a.id=? AND ds.development_id=?",params![aid,did],|r|r.get(0)).optional()?.ok_or(forbidden())?;
+    let bytes: Vec<u8> = db.query_row("SELECT a.bytes FROM assets a WHERE a.id=? AND (EXISTS(SELECT 1 FROM development_specs ds WHERE ds.spec_id=a.spec_id AND ds.development_id=?) OR EXISTS(SELECT 1 FROM provisional_specs p WHERE p.spec_id=a.spec_id AND p.development_id=?))",params![aid,did,did],|r|r.get(0)).optional()?.ok_or(forbidden())?;
     Ok((
         [
             (header::CONTENT_TYPE, "image/png"),

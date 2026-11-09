@@ -83,6 +83,77 @@ fn tools() -> Vec<Value> {
     let files = json!({"type":"array","maxItems":10,"items":object(json!({"name":id_schema(),"data":{"type":"string","description":"ファイル内容のBase64。添付合計5MiBまで。"}}),&["name","data"])});
     vec![
         tool(
+            "list_provisional_specs",
+            "登録先の開発の暫定仕様書一覧を取得する。",
+            object(json!({}), &[]),
+            true,
+            false,
+        ),
+        tool(
+            "get_provisional_spec",
+            "暫定仕様書の本文・タイトル・updated・画像を取得する。",
+            object(json!({"spec_id":id_schema()}), &["spec_id"]),
+            true,
+            false,
+        ),
+        tool(
+            "get_provisional_spec_history",
+            "暫定仕様書の編集者・日時・差分付き履歴を取得する。",
+            object(json!({"spec_id":id_schema()}), &["spec_id"]),
+            true,
+            false,
+        ),
+        tool(
+            "create_provisional_spec",
+            "登録先の開発に暫定仕様書を作成する。通常仕様書は変更しない。",
+            object(
+                json!({"title":id_schema(),"body":{"type":"string"}}),
+                &["title", "body"],
+            ),
+            false,
+            false,
+        ),
+        tool(
+            "update_provisional_spec",
+            "暫定仕様書を更新する。expected_updatedは直前の取得値。競合時は再取得する。title・bodyの少なくとも一方を指定。",
+            object(
+                json!({"spec_id":id_schema(),"expected_updated":{"type":"integer"},"title":id_schema(),"body":{"type":"string"}}),
+                &["spec_id", "expected_updated"],
+            ),
+            false,
+            true,
+        ),
+        tool(
+            "delete_provisional_spec",
+            "暫定仕様書を削除する。expected_updatedは直前の取得値。保存済み実装スナップショットは残る。",
+            object(
+                json!({"spec_id":id_schema(),"expected_updated":{"type":"integer"}}),
+                &["spec_id", "expected_updated"],
+            ),
+            false,
+            true,
+        ),
+        tool(
+            "get_implementation_completion_diff",
+            "完了した実装の開始時→完了時の暫定仕様書diffを取得する。",
+            object(
+                json!({"implementation_id":id_schema()}),
+                &["implementation_id"],
+            ),
+            true,
+            false,
+        ),
+        tool(
+            "get_implementation_end_image",
+            "実装完了時に保存した暫定仕様書の画像を取得する。",
+            object(
+                json!({"implementation_id":id_schema(),"asset_id":id_schema()}),
+                &["implementation_id", "asset_id"],
+            ),
+            true,
+            false,
+        ),
+        tool(
             "get_development",
             "登録先の開発、現在の仕様書本文、実装一覧を取得する。進行中の実装IDはここで確認する。",
             object(json!({}), &[]),
@@ -118,7 +189,7 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "get_spec_image",
-            "現在参照中の仕様書の画像を取得する。",
+            "現在参照中の通常仕様書、または登録先の開発の暫定仕様書の画像を取得する。",
             object(json!({"asset_id":id_schema()}), &["asset_id"]),
             true,
             false,
@@ -171,6 +242,7 @@ fn tools() -> Vec<Value> {
 }
 fn valid(value: &Value, schema: &Value) -> bool {
     match schema["type"].as_str() {
+        Some("integer") => value.as_i64().is_some(),
         Some("object") => value.as_object().is_some_and(|map| {
             let properties = &schema["properties"];
             schema["required"].as_array().is_none_or(|required| {
@@ -231,6 +303,40 @@ async fn binary_result(response: Response, uri: String, image: bool) -> AppResul
 async fn call(app: App, headers: HeaderMap, name: &str, args: Value) -> AppResult<Value> {
     let string = |key: &str| args[key].as_str().unwrap_or_default().to_string();
     let result = match name {
+        "list_provisional_specs" => provisional::worker_list(State(app), headers).await?,
+        "get_provisional_spec" => {
+            provisional::worker_get(State(app), headers, Path(string("spec_id"))).await?
+        }
+        "get_provisional_spec_history" => {
+            provisional::worker_history(State(app), headers, Path(string("spec_id"))).await?
+        }
+        "create_provisional_spec" => {
+            provisional::worker_create(State(app), headers, Json(args)).await?
+        }
+        "update_provisional_spec" => {
+            let sid = string("spec_id");
+            provisional::worker_update(State(app), headers, Path(sid), Json(args)).await?
+        }
+        "delete_provisional_spec" => {
+            let sid = string("spec_id");
+            provisional::worker_delete(State(app), headers, Path(sid), Json(args)).await?
+        }
+        "get_implementation_completion_diff" => {
+            workflow::completion_diff(State(app), headers, Path(string("implementation_id")))
+                .await?
+        }
+        "get_implementation_end_image" => {
+            let iid = string("implementation_id");
+            let aid = string("asset_id");
+            let response =
+                workflow::end_asset(State(app), headers, Path((iid.clone(), aid.clone()))).await?;
+            return binary_result(
+                response,
+                format!("specdesk://implementations/{iid}/end-assets/{aid}"),
+                true,
+            )
+            .await;
+        }
         "get_development" => workflow::worker_development(State(app), headers).await?,
         "get_spec" => workflow::worker_spec(State(app), headers, Path(string("spec_id"))).await?,
         "get_implementation" => {

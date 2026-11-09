@@ -221,7 +221,7 @@ fn choose_unit(
     db.execute("UPDATE revision_units SET closed=1 WHERE revision_id IN (SELECT id FROM revisions WHERE spec_id=? AND user_id=?)", params![sid,user.id])?;
     let rid = id();
     db.execute(
-        "INSERT INTO revisions VALUES(?,?,?,?,?,?,?,?)",
+        "INSERT INTO revisions VALUES(?,?,(SELECT id FROM users WHERE id=?),?,?,?,?,?)",
         params![rid, sid, user.id, user.name, title, body, previous, updated],
     )?;
     db.execute(
@@ -399,6 +399,20 @@ fn merge_at(app: &App, sid: &str, user: &User, data: &str, received: i64) -> App
     let mut db = app.db();
     spec_project(&db, sid, user)?;
     let tx = db.transaction()?;
+    provisional::writable(&tx, sid)?;
+    let result = merge_transaction(&tx, sid, user, data, &bytes, received)?;
+    tx.commit()?;
+    Ok(result)
+}
+
+pub(super) fn merge_transaction(
+    tx: &Connection,
+    sid: &str,
+    user: &User,
+    data: &str,
+    bytes: &[u8],
+    received: i64,
+) -> AppResult<Value> {
     let (snapshot, previous, title, updated): (Vec<u8>, String, String, i64) = tx.query_row(
         "SELECT snapshot,body,title,updated FROM specs WHERE id=?",
         [sid],
@@ -423,7 +437,7 @@ fn merge_at(app: &App, sid: &str, user: &User, data: &str, received: i64) -> App
         }),
     );
     let status = doc
-        .import(&bytes)
+        .import(bytes)
         .map_err(|_| bad("共同編集データが不正です"))?;
     if status
         .pending
@@ -487,7 +501,7 @@ fn merge_at(app: &App, sid: &str, user: &User, data: &str, received: i64) -> App
     let t = if changes.is_empty() {
         updated
     } else {
-        next_spec_timestamp(&tx, sid, updated)?
+        next_spec_timestamp(tx, sid, updated)?
     };
     let edit = EditContext {
         sid,
@@ -510,21 +524,16 @@ fn merge_at(app: &App, sid: &str, user: &User, data: &str, received: i64) -> App
     let unit = if changes.is_empty() {
         None
     } else {
-        Some(choose_unit(&tx, &edit, &keys, count)?)
+        Some(choose_unit(tx, &edit, &keys, count)?)
     };
     if let Some(rid) = &unit {
         for change in changes {
-            append_patch(
-                &tx,
-                rid,
-                change.patch,
-                latest_revision.as_ref() == Some(rid),
-            )?;
+            append_patch(tx, rid, change.patch, latest_revision.as_ref() == Some(rid))?;
         }
     }
     let mut attribution = Vec::new();
     for (peer, start, end) in new_ranges {
-        attribution.push(record_ops(&tx, &edit, (peer, start, end), unit.as_deref())?);
+        attribution.push(record_ops(tx, &edit, (peer, start, end), unit.as_deref())?);
     }
     let snapshot = doc
         .export(ExportMode::Snapshot)
@@ -533,7 +542,6 @@ fn merge_at(app: &App, sid: &str, user: &User, data: &str, received: i64) -> App
         "UPDATE specs SET snapshot=?,body=?,updated=? WHERE id=?",
         params![snapshot, body, t, sid],
     )?;
-    tx.commit()?;
     Ok(json!({"type":"sync","data":data,"authorship":attribution}))
 }
 

@@ -15,6 +15,7 @@ export interface Spec {
   applied?: number | null
 }
 export interface Development {
+  provisional_specs: Spec[]
   id: string
   name: string
   updated: number
@@ -71,6 +72,7 @@ export interface ImplementationDiffResult {
   previous_started: number | null
   initial: boolean
   specs: {
+    provisional?: boolean
     spec_id: string
     change: 'added' | 'modified' | 'removed'
     previous: { id: string; title: string; body: string; updated: number } | null

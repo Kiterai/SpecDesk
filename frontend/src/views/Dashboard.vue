@@ -35,6 +35,8 @@ const projects = ref<Project[]>([]),
   loading = ref(true),
   busy = ref(false)
 const search = ref(''),
+  provisionalSearch = ref(''),
+  provisionalPage = ref(1),
   name = ref(''),
   modal = ref(''),
   selected = ref<string[]>([])
@@ -106,6 +108,32 @@ const shownSpecs = computed(() =>
 const pickerSpecs = computed(() =>
   (project.value?.specs || []).filter((s) => !development.value?.specs.some((d) => d.id === s.id)),
 )
+const filteredProvisional = computed(() =>
+  (development.value?.provisional_specs || []).filter((s) =>
+    s.title.toLowerCase().includes(provisionalSearch.value.toLowerCase()),
+  ),
+)
+const shownProvisional = computed(() =>
+  filteredProvisional.value.slice(
+    (provisionalPage.value - 1) * PAGE_SIZE,
+    provisionalPage.value * PAGE_SIZE,
+  ),
+)
+watch(provisionalSearch, () => (provisionalPage.value = 1))
+watch(
+  () => filteredProvisional.value.length,
+  (count) =>
+    (provisionalPage.value = Math.min(
+      provisionalPage.value,
+      Math.max(1, Math.ceil(count / PAGE_SIZE)),
+    )),
+)
+async function createProvisional() {
+  await action(async () => {
+    const item = await api(`/developments/${development.value!.id}/provisional-specs`, 'POST')
+    await router.push(`/specs/${item.id}`)
+  })
+}
 const pagedPicker = computed(() =>
   pickerSpecs.value.slice((pickerPage.value - 1) * PAGE_SIZE, pickerPage.value * PAGE_SIZE),
 )
@@ -499,6 +527,62 @@ async function deleteTarget() {
           </p>
           <Pager v-model="specPage" :count="development?.specs.length ?? filtered.length" />
         </section>
+        <section v-if="development" id="provisional-specifications">
+          <div class="section-heading">
+            <h2>
+              暫定仕様書一覧
+              <span class="count">{{ development.provisional_specs?.length || 0 }}</span>
+            </h2>
+            <div class="toolbar">
+              <input
+                v-model="provisionalSearch"
+                type="search"
+                placeholder="暫定仕様書を検索…"
+                aria-label="暫定仕様書を検索"
+              /><button
+                class="square secondary"
+                :disabled="busy || !!activeImplementation"
+                aria-label="暫定仕様書を追加"
+                @click="createProvisional"
+              >
+                ＋
+              </button>
+            </div>
+          </div>
+          <div class="card-grid compact-grid">
+            <RouterLink
+              v-for="s in shownProvisional"
+              :key="s.id"
+              :to="`/specs/${s.id}`"
+              class="spec-card"
+              :class="{ 'provisional-locked': !!activeImplementation }"
+              @contextmenu.prevent.stop="
+                !activeImplementation &&
+                openContext($event, { kind: 'spec', id: s.id, name: s.title })
+              "
+              @keydown="
+                !activeImplementation &&
+                openKeyboardContext($event, { kind: 'spec', id: s.id, name: s.title })
+              "
+            >
+              <h3>{{ s.title }}</h3>
+              <small>更新 {{ date(s.updated) }}</small>
+              <div class="editors">
+                <span v-for="u in presence[s.id] || []" :key="u.id" :title="u.name"
+                  ><img :src="`/api/users/${u.id}/avatar`" alt="" />{{ u.name }}</span
+                >
+                <span v-if="presence[s.id]?.length" class="editing-label">編集中</span>
+                <span v-else class="muted">暫定仕様書を開く <b>↗</b></span>
+              </div>
+            </RouterLink>
+          </div>
+          <p v-if="!shownProvisional.length" class="empty">
+            {{
+              provisionalSearch ? '一致する暫定仕様書はありません。' : '暫定仕様書はありません。'
+            }}
+          </p>
+          <Pager v-model="provisionalPage" :count="filteredProvisional.length" />
+        </section>
         <div
           v-if="development"
           class="action-bar development-apply-bar"
@@ -590,7 +674,7 @@ async function deleteTarget() {
               <small
                 >権限
                 {{
-                  worker.permissions.length ? worker.permissions.join(' / ') : '読み取り専用'
+                  worker.permissions.length ? worker.permissions.join(' / ') : '基本権限のみ'
                 }}</small
               >
               <button

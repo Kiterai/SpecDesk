@@ -120,7 +120,7 @@ SMTPの465番はTLS、587番はSTARTTLSです。それ以外は開発用の平�
 
 開発画面でワーカーを登録するとAPIキーを1度だけ表示します。キーはSHA-256ハッシュのみを保存します。再表示はできません。漏えい・紛失時には無効化して新しいワーカーを登録してください。期限による自動失効はありません。運用では必ずHTTPSと安全な秘密情報管理を利用してください。
 
-キーの権限は `review`（レビュー要求）と `complete`（実装完了）を個別に指定できます。新規登録時の未指定・未選択は読み取り専用です。既存キーは互換性維持のため両権限を引き継ぎます。開発画面の「権限を変更」からキーを再発行せず変更できます。HTTP APIとMCPで同じ検査を行い、MCPのツール一覧も現在の権限に応じて変わります。
+キーの権限は `review`（レビュー要求）と `complete`（実装完了）を個別に指定できます。未選択でも登録先の開発の参照と暫定仕様書の作成・編集・削除は可能です。既存キーは互換性維持のため両権限を引き継ぎます。開発画面の「権限を変更」からキーを再発行せず変更できます。HTTP APIとMCPで同じ検査を行い、MCPのツール一覧も現在の権限に応じて変わります。
 
 ローカル常駐連携は [ワーカーCLI](worker-cli.md) を利用できます。複数キーごとに実装開始・レビュー回答時のコマンドを設定できます。
 
@@ -141,7 +141,7 @@ SMTPの465番はTLS、587番はSTARTTLSです。それ以外は開発用の平�
 
 レビュー要求のJSONは `{"title":"確認依頼","body":"# 確認内容","attachments":[{"name":"資料.txt","data":"Base64文字列"}]}` です。`attachments` は省略できます。完了APIの本文は不要です。
 
-メンバー用の `POST /api/developments/{id}/apply` は実装開始、`POST /api/developments/{id}/workers` は `{ "name": "ワーカー名", "permissions": ["review", "complete"] }` による登録、`PUT /api/developments/{id}/workers/{worker_id}` は `{ "permissions": [...] }` による権限変更、`DELETE` はキーの無効化です。ワーカーのキーでは開始・登録・権限変更・無効化・レビュー回答・仕様書編集はできません。
+メンバー用の `POST /api/developments/{id}/apply` は実装開始、`POST /api/developments/{id}/workers` は `{ "name": "ワーカー名", "permissions": ["review", "complete"] }` による登録、`PUT /api/developments/{id}/workers/{worker_id}` は `{ "permissions": [...] }` による権限変更、`DELETE` はキーの無効化です。ワーカーのキーでは開始・登録・権限変更・無効化・レビュー回答・通常仕様書の編集はできません。
 
 `GET /api/worker/events` はCLI用の開発スコープのイベントAPIです。初回は現在進行中の実装と基準カーソルを返します。`?after=<cursor>` で新しい実装開始・レビュー回答を最大100件ずつ取得でき、`cursor` と `has_more` で続行します。イベントは実装開始・回答保存と同じトランザクションで記録します。レビュー本文・APIキーは含めません。
 
@@ -180,7 +180,7 @@ MCPはJSON-RPC 2.0 / Streamable HTTPのJSONレスポンス方式、ステート�
 - HTTPセッションIDは発行しません。各要求でAPIキーと開発へのアクセスを再検査し、失効は次の要求から反映されます。Originが指定された場合は `PUBLIC_URL` と一致する必要があります。
 - 単独のSSE購読・サーバからのプッシュ・セッション削除は提供せず、認証済みGET/DELETEは405を返します。通知は202・本文なしです。キャンセル通知は受領しますが、実行済みの変更の取り消しはしません。
 - toolsのみを公開します。resources/list・prompts・購読・JSON-RPCバッチ・旧HTTP+SSE方式は提供しません。画像と添付はツール結果として取得できます。
-- 取得系は `readOnlyHint`、完了操作は `destructiveHint` を付けています。レビュー要求は非冪等なので、応答を失った場合はレビュー一覧で作成済みかを確認してから再試行してください。
+- 取得系は `readOnlyHint`、実装完了と暫定仕様書の更新・削除は `destructiveHint` を付けています。作成操作は非冪等なので、応答を失った場合は一覧で作成済みかを確認してから再試行してください。
 
 | ツール | 引数 | 内容 |
 | --- | --- | --- |
@@ -194,18 +194,47 @@ MCPはJSON-RPC 2.0 / Streamable HTTPのJSONレスポンス方式、ステート�
 | `get_review` | `review_id` | レビュー状態・本文・回答・添付一覧 |
 | `get_review_attachment` | `file_id` | 添付ファイル |
 | `complete_implementation` | `implementation_id` | 実作業の終了後に実装を完了にする |
+| `list_provisional_specs` | なし | 登録先の開発の暫定仕様書一覧 |
+| `get_provisional_spec` | `spec_id` | 暫定仕様書の本文・タイトル・更新日時・画像一覧 |
+| `get_provisional_spec_history` | `spec_id` | 暫定仕様書の編集履歴 |
+| `create_provisional_spec` | `title`, `body` | 暫定仕様書を作成 |
+| `update_provisional_spec` | `spec_id`, `expected_updated`, `title`または`body` | 競合検査付き更新 |
+| `delete_provisional_spec` | `spec_id`, `expected_updated` | 競合検査付き削除 |
+| `get_implementation_completion_diff` | `implementation_id` | 開始時→完了時の暫定仕様書diff |
+| `get_implementation_end_image` | `implementation_id`, `asset_id` | 完了時点の暫定仕様書画像 |
 
 通常のツール結果は `structuredContent` と同じJSONを格納したテキストで返します。画像はMCPのimageコンテンツ、その他の添付は `specdesk://review-files/{id}` をURIとしたBase64の埋め込みリソースです。このURIは結果内の識別子で、resources/read用ではありません。バイナリのMCP返却上限は8MiBです。超える保存画像は既存のHTTP画像取得APIを使ってください。
 
-認証失敗はHTTP 401、引数やJSON-RPCの誤りはJSON-RPC error、ツール実行時の権限違反・業務上のエラーは `isError: true` とエラー内容・HTTP相当statusで返します。ワーカーに実装開始・レビュー回答・仕様編集・他開発へのアクセスは許可しません。
+認証失敗はHTTP 401、引数やJSON-RPCの誤りはJSON-RPC error、ツール実行時の権限違反・業務上のエラーは `isError: true` とエラー内容・HTTP相当statusで返します。ワーカーに実装開始・レビュー回答・通常仕様書編集・他開発へのアクセスは許可しません。
+
+## 暫定仕様書
+
+- 開発ごとに作成するMarkdown文書です。プロジェクトの通常仕様書一覧や、他の開発へ追加する参照候補には出ません。開発を削除すると、その暫定仕様書・画像・履歴も削除します。
+- 開発画面に検索・18件ずつのページング付きカードで表示します。実装中はグレー表示ですが開けます。実装中でなければ通常の仕様書と同じ共同編集・画像・履歴を利用できます。
+- 実装中のユーザー画面は1カラムのプレビューのみです。タイトル・本文・画像・作成・削除はHTTP／既存WebSocketも含めて禁止します。開始／完了に合わせて開いている画面も再読み込みし、アクセスモードを切り替えます。開始直前の未保存ローカル編集は失われ得るため、開始前に保存完了を確認してください。
+- ワーカーは実装中・実装外を問わず、自分の開発の暫定仕様書を作成・編集・削除できます。通常仕様書と他開発の文書は編集できません。履歴には編集時のワーカー名を保存し、本文の変更していない文字の作者情報は維持します。
+- 更新・削除では、取得結果の `updated` を整数の `expected_updated` として送ります。古い値は409です。再取得後、他の変更を確認してから更新してください。タイトルと本文は同一トランザクションで保存します。
+
+| HTTP API | 内容 |
+| --- | --- |
+| `GET/POST /api/developments/{id}/provisional-specs` | メンバー用一覧／空文書作成 |
+| `GET/POST /api/worker/provisional-specs` | ワーカー用一覧／`{title,body}`で作成 |
+| `GET/PUT/DELETE /api/worker/provisional-specs/{id}` | ワーカー用取得／`{expected_updated,title?,body?}`で更新／`{expected_updated}`で削除 |
+| `GET /api/worker/provisional-specs/{id}/history` | ワーカー用編集履歴 |
+| `GET /api/implementations/{id}/completion-diff` | 完了時の暫定仕様書diff |
+| `GET /api/implementations/{id}/end-assets/{asset_id}` | 完了時に保存した画像 |
+
+ユーザーの編集・画像操作は既存の `/api/specs/{id}` と同じAPIを使います。ワーカーの現在の画像取得には `/api/worker/assets/{id}` またはMCPの `get_spec_image` を使えます。
+
+実装開始時に通常・暫定の本文・タイトル・画像を保存し、前回開始→今回開始diffに両方を含めます。完了時にはその時点の暫定仕様書・画像を別に保存し、開始→完了diffを表示します。追加・削除も比較対象です。後の編集・画像削除は保存済みdiffに影響しません。導入前の完了済み実装は完了時の記録がないため、開始→完了diffを捏造せず「記録されていません」と表示します。
 
 ## 改名・削除・参照解除
 
 - プロジェクト画面の仕様書・開発カードを右クリックすると「名前を変更」「削除」を選べます。キーボードではカードにフォーカスしてShift+F10でも表示できます。
-- 改名はポップアップのOKで確定し、最終更新日時や仕様の反映状態は変えません。開発画面では開発名の右隣のボタンからも変更できます。
+- 通常仕様書・開発の改名はポップアップのOKで確定し、最終更新日時や仕様の反映状態は変えません。暫定仕様書の改名ではワーカーとの競合検査のため更新日時も進めます。開発画面では開発名の右隣のボタンからも変更できます。
 - 参照されている仕様書は削除できず、確認画面に参照元の開発名が表示されます。
 - 開発画面の仕様書カードから「参照を削除」を選ぶと、仕様書本体を残して参照だけを削除できます。開発に必要な最後の1件は削除できません。
-- 開発自体を削除した場合も仕様書本体は残りますが、実装・レビュー・ワーカーは削除され、そのAPIキーは使えなくなります。仕様書の削除では編集履歴・添付画像も削除されます。
+- 開発自体を削除した場合も参照先の通常仕様書本体は残りますが、開発専用の暫定仕様書・実装・レビュー・ワーカーは削除され、そのAPIキーは使えなくなります。仕様書の削除では編集履歴・添付画像も削除されます。
 - ナビゲーションは上部ヘッダのパンくずに統一しています。上位項目からプロジェクトや一覧に移動できます。
 
 ## 永続化と共同編集

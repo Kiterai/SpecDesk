@@ -35,3 +35,12 @@ CREATE TABLE IF NOT EXISTS review_files (id TEXT PRIMARY KEY, request_id TEXT NO
 CREATE INDEX IF NOT EXISTS review_files_request ON review_files(request_id);
 CREATE TABLE IF NOT EXISTS worker_events (sequence INTEGER PRIMARY KEY AUTOINCREMENT, development_id TEXT NOT NULL REFERENCES developments(id) ON DELETE CASCADE, kind TEXT NOT NULL CHECK(kind IN ('implementation_started','review_comment_created')), entity_id TEXT NOT NULL, created INTEGER NOT NULL, UNIQUE(kind,entity_id));
 CREATE INDEX IF NOT EXISTS worker_events_development ON worker_events(development_id,sequence);
+-- Provisional documents reuse collaborative text/history/assets but never project references.
+CREATE TABLE IF NOT EXISTS provisional_specs (spec_id TEXT PRIMARY KEY REFERENCES specs(id) ON DELETE CASCADE, development_id TEXT NOT NULL REFERENCES developments(id) ON DELETE CASCADE);
+CREATE INDEX IF NOT EXISTS provisional_development ON provisional_specs(development_id);
+CREATE TRIGGER IF NOT EXISTS provisional_cleanup BEFORE DELETE ON developments BEGIN DELETE FROM specs WHERE id IN (SELECT spec_id FROM provisional_specs WHERE development_id=OLD.id); END;
+CREATE TABLE IF NOT EXISTS implementation_provisional (implementation_id TEXT NOT NULL REFERENCES implementations(id) ON DELETE CASCADE, spec_id TEXT NOT NULL, PRIMARY KEY(implementation_id,spec_id));
+CREATE TABLE IF NOT EXISTS implementation_end_specs (implementation_id TEXT NOT NULL REFERENCES implementations(id) ON DELETE CASCADE, spec_id TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, updated INTEGER NOT NULL, PRIMARY KEY(implementation_id,spec_id));
+CREATE TABLE IF NOT EXISTS implementation_end_assets (implementation_id TEXT NOT NULL REFERENCES implementations(id) ON DELETE CASCADE, asset_id TEXT NOT NULL, name TEXT NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY(implementation_id,asset_id));
+CREATE TABLE IF NOT EXISTS implementation_end_capture (implementation_id TEXT PRIMARY KEY REFERENCES implementations(id) ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS implementation_provisional_assets (implementation_id TEXT NOT NULL REFERENCES implementations(id) ON DELETE CASCADE, asset_id TEXT NOT NULL, PRIMARY KEY(implementation_id,asset_id));

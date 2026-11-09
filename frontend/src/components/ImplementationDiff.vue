@@ -2,7 +2,7 @@
 import { date, type ImplementationDiffResult } from '../api'
 import { unifiedDiffLines } from '../workflow'
 import NumberedDiff from './NumberedDiff.vue'
-defineProps<{ diff: ImplementationDiffResult }>()
+defineProps<{ diff: ImplementationDiffResult; completion?: boolean }>()
 const changeLabel = { added: '追加', modified: '変更', removed: '削除' }
 </script>
 <template>
@@ -11,10 +11,15 @@ const changeLabel = { added: '追加', modified: '変更', removed: '削除' }
       初回の反映のため、すべての仕様書を追加として表示します。
     </p>
     <p v-else class="muted">
-      前回開始 {{ date(diff.previous_started) }} → 今回開始 {{ date(diff.started) }}
+      {{ completion ? '開始' : '前回開始' }} {{ date(diff.previous_started) }} →
+      {{ completion ? '完了' : '今回開始' }} {{ date(diff.started) }}
     </p>
     <p v-if="!diff.specs.length && !diff.assets.length" class="empty compact">
-      前回の反映開始時点からの変更はありません。
+      {{
+        completion
+          ? '開始時点からの暫定仕様書の変更はありません。'
+          : '前回の反映開始時点からの変更はありません。'
+      }}
     </p>
     <details
       v-for="spec in diff.specs"
@@ -24,6 +29,7 @@ const changeLabel = { added: '追加', modified: '変更', removed: '削除' }
     >
       <summary>
         <span class="badge">{{ changeLabel[spec.change] }}</span>
+        <span v-if="spec.provisional" class="badge">暫定仕様書</span>
         {{ spec.current?.title || spec.previous?.title }}
       </summary>
       <p

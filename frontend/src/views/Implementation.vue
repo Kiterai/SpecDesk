@@ -20,7 +20,7 @@ import { implementationTitle, workflowStatusClass } from '../workflow'
 interface Implementation extends ImplementationSummary {
   project_id: string
   project_name: string
-  specs: { id: string; title: string; body: string; updated: number }[]
+  specs: { id: string; title: string; body: string; updated: number; provisional?: boolean }[]
   assets: { id: string; name: string }[]
   reviews: ReviewSummary[]
 }
@@ -31,6 +31,16 @@ const route = useRoute(),
 const diff = ref<ImplementationDiffResult>(),
   diffLoading = ref(false),
   diffError = ref('')
+const completionDiff = ref<ImplementationDiffResult>(),
+  completionError = ref('')
+async function loadCompletionDiff() {
+  completionError.value = ''
+  try {
+    completionDiff.value = await api(`/implementations/${route.params.id}/completion-diff`)
+  } catch (error) {
+    completionError.value = error instanceof Error ? error.message : '完了時の差分を読み込めません'
+  }
+}
 async function loadDiff() {
   if (diffLoading.value) return
   diffLoading.value = true
@@ -57,6 +67,9 @@ usePageBreadcrumbs(() =>
 )
 async function load() {
   item.value = await api(`/implementations/${route.params.id}`)
+  if (item.value?.status === 'completed' && !completionDiff.value && !completionError.value) {
+    await loadCompletionDiff()
+  }
 }
 async function complete() {
   if (busy.value) return
@@ -130,10 +143,22 @@ onUnmounted(() => clearInterval(timer))
         <h2>終了したレビュー</h2>
         <ReviewCards :reviews="item.reviews.filter((review) => review.status === 'closed')" />
       </section>
+      <section v-if="item.status === 'completed'" class="workflow-section">
+        <h2>暫定仕様書の開始時→完了時diff</h2>
+        <ImplementationDiff v-if="completionDiff" :diff="completionDiff" completion />
+        <div v-else-if="completionError">
+          <p class="muted">{{ completionError }}</p>
+          <button class="secondary" @click="loadCompletionDiff">再取得</button>
+        </div>
+        <p v-else class="muted">差分を読み込み中…</p>
+      </section>
       <section class="workflow-section">
         <h2>開始時点の仕様書</h2>
         <details v-for="spec in item.specs" :key="spec.id" class="snapshot-spec">
-          <summary>{{ spec.title }} · 更新 {{ date(spec.updated) }}</summary>
+          <summary>
+            <span v-if="spec.provisional" class="badge">暫定仕様書</span>{{ spec.title }} · 更新
+            {{ date(spec.updated) }}
+          </summary>
           <article class="markdown-preview" v-html="render(spec.body)"></article>
         </details>
         <ul class="workflow-list">

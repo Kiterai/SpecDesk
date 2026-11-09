@@ -39,6 +39,7 @@ use collaboration::merge;
 mod accounts;
 mod mcp;
 mod membership;
+mod provisional;
 mod signup;
 mod workflow;
 
@@ -694,7 +695,7 @@ async fn project(
     })?;
     let specs = list(
         &db,
-        "SELECT id,title,updated FROM specs WHERE project_id=? ORDER BY updated DESC,id",
+        "SELECT id,title,updated FROM specs WHERE project_id=? AND id NOT IN (SELECT spec_id FROM provisional_specs) ORDER BY updated DESC,id",
         &[&pid],
     )?;
     let developments = list(
@@ -798,6 +799,8 @@ async fn spec(
         &[&sid],
     )?;
     specs[0]["assets"] = json!(assets);
+    specs[0]["development_id"] = json!(provisional::development(&db, &sid)?);
+    specs[0]["read_only"] = json!(provisional::locked(&db, &sid)?);
     Ok(Json(specs.remove(0)))
 }
 async fn spec_title(
@@ -811,13 +814,25 @@ async fn spec_title(
     let mut db = a.db();
     spec_project(&db, &sid, &u)?;
     let tx = db.transaction()?;
+    provisional::writable(&tx, &sid)?;
     let (old, body) = tx.query_row("SELECT title,body FROM specs WHERE id=?", [&sid], |r| {
         Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
     })?;
     if title != old {
         collaboration::close_units(&tx, &sid)?;
-        let t = now();
-        tx.execute("UPDATE specs SET title=? WHERE id=?", params![title, sid])?;
+        let mut t = now();
+        if provisional::development(&tx, &sid)?.is_some() {
+            let updated: i64 =
+                tx.query_row("SELECT updated FROM specs WHERE id=?", [&sid], |r| r.get(0))?;
+            let updated = next_spec_timestamp(&tx, &sid, updated)?;
+            t = updated;
+            tx.execute(
+                "UPDATE specs SET title=?,updated=? WHERE id=?",
+                params![title, updated, sid],
+            )?;
+        } else {
+            tx.execute("UPDATE specs SET title=? WHERE id=?", params![title, sid])?;
+        }
         tx.execute(
             "INSERT INTO revisions VALUES(?,?,?,?,?,?,?,?)",
             params![id(), sid, u.id, u.name, title, body, body, t],
@@ -859,7 +874,10 @@ async fn upload(
     let bytes = field.bytes().await.map_err(|_| bad("画像が大きすぎます"))?;
     let bytes = normalized_image(&bytes, false)?;
     let aid = id();
-    a.db().execute(
+    let db = a.db();
+    spec_project(&db, &sid, &u)?;
+    provisional::writable(&db, &sid)?;
+    db.execute(
         "INSERT INTO assets VALUES(?,?,?,?)",
         params![aid, sid, name, bytes],
     )?;
@@ -900,6 +918,7 @@ async fn asset_delete(
         .optional()?
         .ok_or(bad("画像がありません"))?;
     spec_project(&db, &sid, &u)?;
+    provisional::writable(&db, &sid)?;
     db.execute("DELETE FROM assets WHERE id=?", [aid])?;
     Ok(Json(json!({"ok":true})))
 }
@@ -911,7 +930,7 @@ fn add_specs(db: &Connection, did: &str, pid: &str, v: &Value) -> AppResult<()> 
     for s in specs {
         let sid = s.as_str().ok_or(bad("仕様書が不正です"))?;
         let exists = db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM specs WHERE id=? AND project_id=?)",
+            "SELECT EXISTS(SELECT 1 FROM specs WHERE id=? AND project_id=? AND id NOT IN (SELECT spec_id FROM provisional_specs))",
             params![sid, pid],
             |r| r.get::<_, bool>(0),
         )?;
@@ -958,6 +977,7 @@ async fn development(
     devs[0]["implementations"] = overview["implementations"].clone();
     devs[0]["reviews"] = overview["reviews"].clone();
     devs[0]["workers"] = json!(workflow::worker_list(&db, &did)?);
+    devs[0]["provisional_specs"] = json!(provisional::list_specs(&db, &did)?);
     devs[0]["specs"] = json!(list(
         &db,
         "SELECT s.id,s.title,s.updated,ds.applied FROM specs s JOIN development_specs ds ON ds.spec_id=s.id WHERE ds.development_id=? ORDER BY s.updated DESC,s.id",
@@ -1086,6 +1106,18 @@ async fn socket_loop(a: App, h: HeaderMap, sid: String, u: User, socket: WebSock
     }
     let initial = collaboration::initial_state(&a, &sid);
     if let Ok(data) = initial {
+        let access = provisional::locked(&a.db(), &sid).unwrap_or(true);
+        if out
+            .send(Message::Text(
+                json!({"type":"access","read_only":access})
+                    .to_string()
+                    .into(),
+            ))
+            .await
+            .is_err()
+        {
+            return;
+        }
         if out
             .send(Message::Text(data.to_string().into()))
             .await
@@ -1270,6 +1302,32 @@ async fn main() {
             axum::routing::delete(workflow::worker_revoke).put(workflow::worker_update),
         )
         .route("/worker/development", get(workflow::worker_development))
+        .route(
+            "/implementations/{id}/completion-diff",
+            get(workflow::completion_diff),
+        )
+        .route(
+            "/implementations/{id}/end-assets/{aid}",
+            get(workflow::end_asset),
+        )
+        .route(
+            "/developments/{id}/provisional-specs",
+            get(provisional::user_list).post(provisional::user_create),
+        )
+        .route(
+            "/worker/provisional-specs",
+            get(provisional::worker_list).post(provisional::worker_create),
+        )
+        .route(
+            "/worker/provisional-specs/{id}",
+            get(provisional::worker_get)
+                .put(provisional::worker_update)
+                .delete(provisional::worker_delete),
+        )
+        .route(
+            "/worker/provisional-specs/{id}/history",
+            get(provisional::worker_history),
+        )
         .route(
             "/worker/events",
             get(workflow::worker_events).layer(

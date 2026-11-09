@@ -11,6 +11,7 @@ import WorkerPermissions from './components/WorkerPermissions.vue'
 import dashboardSource from './views/Dashboard.vue?raw'
 import implementationSource from './views/Implementation.vue?raw'
 import reviewSource from './views/Review.vue?raw'
+import editorSource from './views/Editor.vue?raw'
 
 async function render(component: Component, props: Record<string, unknown>) {
   const router = createRouter({
@@ -32,15 +33,57 @@ const review = {
 }
 
 describe('実装とレビューのカード・入力UI', () => {
-  it('ワーカー権限を個別に選択でき、既定は読み取り専用にする', async () => {
+  it('ワーカー権限を個別に選択でき、暫定仕様書の基本編集権限も明示する', async () => {
     const html = await render(WorkerPermissions, { modelValue: [] })
     expect(html).toContain('value="review"')
     expect(html).toContain('value="complete"')
     expect(html).not.toContain('checked')
-    expect(html).toContain('読み取り専用')
+    expect(html).toContain('暫定仕様書の編集は常に可能')
     const selected = await render(WorkerPermissions, { modelValue: ['complete'], disabled: true })
     expect(selected).toMatch(/<input(?=[^>]*value="complete")(?=[^>]*\bchecked\b)[^>]*>/)
     expect(selected).toContain('disabled')
+  })
+  it('暫定仕様書の検索・ページング・実装中のグレー表示を独立して持つ', () => {
+    expect(dashboardSource).toContain('id="provisional-specifications"')
+    expect(dashboardSource).toContain('v-model="provisionalSearch"')
+    expect(dashboardSource).toContain('v-model="provisionalPage"')
+    expect(dashboardSource).toContain("'provisional-locked': !!activeImplementation")
+    expect(dashboardSource).toContain('!activeImplementation &&')
+  })
+  it('実装中の暫定エディタはプレビューのみで自動送信も抑制する', () => {
+    expect(editorSource).toContain('readOnly.value = !!s.read_only')
+    expect(editorSource).toContain('if (readOnly.value) return')
+    expect(editorSource).toContain('v-show="!readOnly" ref="editorHost"')
+    expect(editorSource).toContain('v-if="preview || readOnly"')
+    expect(editorSource).toContain('EditorState.readOnly.of(readOnly.value)')
+    expect(editorSource).toContain("message.type === 'access'")
+  })
+  it('暫定仕様書をdiffで区別し、完了diffには開始から完了の日時を表示する', async () => {
+    const html = await render(ImplementationDiff, {
+      completion: true,
+      diff: {
+        initial: false,
+        previous_started: 1,
+        started: 2,
+        specs: [
+          {
+            spec_id: 'draft',
+            provisional: true,
+            change: 'added',
+            current: { title: 'draft title', body: '' },
+            previous: null,
+            unified_diff: '',
+            diff_mode: 'line',
+          },
+        ],
+        assets: [],
+      },
+    })
+    expect(html).toContain('暫定仕様書')
+    expect(html).toContain('draft title')
+    expect(html).toContain('完了')
+    expect(html).not.toContain('前回開始')
+    expect(implementationSource).toContain('/completion-diff')
   })
   it('登録済みキーの権限を再発行なしで変更する導線を持つ', () => {
     expect(dashboardSource).toContain('権限を変更')

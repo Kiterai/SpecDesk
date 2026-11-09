@@ -7,7 +7,7 @@
     "dev": "vite --host 127.0.0.1",
     "build": "vue-tsc -b && vite build",
     "test": "vitest run",
-    "test:smoke": "node scripts/smoke.mjs",
+    "test:smoke": "node scripts/smoke.mjs && node scripts/provisional-smoke.mjs",
     "format": "prettier --write src scripts vite.config.ts package.json tsconfig.json index.html",
     "format:check": "prettier --check src scripts vite.config.ts package.json tsconfig.json index.html"
   },

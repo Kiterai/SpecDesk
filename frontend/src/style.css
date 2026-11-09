@@ -542,14 +542,17 @@ a:focus-visible {
   font-size: 12px;
   margin: 0 0 8px;
 }
+.spec-card.provisional-locked,
 .spec-card.completed-card {
   background: #eceeef;
   border-color: #d3d8db;
   color: #465158;
 }
+.spec-card.provisional-locked > small,
 .spec-card.completed-card > small {
   color: #5b666d;
 }
+.spec-card.provisional-locked:hover,
 .spec-card.completed-card:hover {
   border-color: #a9b2b8;
 }
